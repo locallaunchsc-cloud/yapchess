@@ -3,9 +3,11 @@ import { BRAND } from '../shared/brand';
 import { formatClock } from '../shared/clock-format';
 import { timeControlBlurb } from '../shared/time';
 import { EMOJIS, type GameView } from '../shared/types';
+import type { BoardThemeId } from './board-theme';
 import { Board } from './Board';
 import { MiniBoard } from './MiniBoard';
 import { Piece } from './pieces';
+import { Settings } from './settings';
 import { lichessAnalysisUrl, reasonLabel, resultLine, siteHost } from './share';
 
 type Floater = { id: string; emoji: string; yours: boolean };
@@ -29,6 +31,7 @@ type Props = {
   linkDown: boolean;
   reactions: Floater[];
   soundOn: boolean;
+  theme: BoardThemeId;
   copied: boolean;
   remoteAudioRef: RefObject<HTMLAudioElement | null>;
   onMove: (from: string, to: string) => void;
@@ -48,6 +51,7 @@ type Props = {
   onCopyPgn: () => void;
   onDownload: () => void;
   onSound: () => void;
+  onTheme: (id: BoardThemeId) => void;
   onReport: () => void;
   onBlock: () => void;
 };
@@ -255,9 +259,7 @@ export function GameScreen(props: Props) {
           </div>
         ) : null}
         <div className="fine">
-          <button type="button" className="texty" data-testid="btn-sound" onClick={props.onSound} aria-pressed={props.soundOn}>
-            Sounds {props.soundOn ? 'on' : 'off'}
-          </button>
+          <Settings theme={props.theme} soundOn={props.soundOn} onTheme={props.onTheme} onSound={props.onSound} />
           <button type="button" className="texty" data-testid="btn-report" onClick={props.onReport}>
             Report
           </button>

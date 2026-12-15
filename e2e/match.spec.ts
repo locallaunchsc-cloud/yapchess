@@ -303,6 +303,90 @@ test('an invite link seats one friend', async ({ browser }) => {
   await guestContext.close();
 });
 
+test('a board theme updates the squares and survives reload', async ({ browser }, info) => {
+  const shots = info.project.name === 'chromium';
+  const contextA = await browser.newContext();
+  const contextB = await browser.newContext();
+  await listenOnly(contextA);
+  await listenOnly(contextB);
+  const pageA = await contextA.newPage();
+  const pageB = await contextB.newPage();
+  await pageA.goto('/');
+  await pageB.goto('/');
+  await expect(pageA.getByTestId('lobby')).toBeVisible();
+
+  await pageA.getByTestId('btn-settings').click();
+  await expect(pageA.getByTestId('settings-panel')).toBeVisible();
+  await expect(pageA.getByTestId('btn-sound')).toBeVisible();
+  if (shots) {
+    await pageA.getByTestId('settings-panel').scrollIntoViewIfNeeded();
+    await shot(pageA, 'settings-panel');
+  }
+  await pageA.getByTestId('theme-green').click();
+  await pageA.keyboard.press('Escape');
+  await expect(pageA.locator('html')).toHaveAttribute('data-board', 'green');
+  await expect.poll(() => paint(pageA, '.mini-sq.light')).toBe(GREEN_LIGHT);
+  await expect.poll(() => paint(pageA, '.mini-sq.dark')).toBe(GREEN_DARK);
+
+  await pageA.getByTestId('find-match').click();
+  await pageB.getByTestId('find-match').click();
+  await expect(pageA.getByTestId('board')).toBeVisible({ timeout: 20_000 });
+  await expect(pageB.getByTestId('board')).toBeVisible({ timeout: 20_000 });
+  const white = (await colorOf(pageA)) === 'w' ? pageA : pageB;
+  const black = white === pageA ? pageB : pageA;
+  if (white !== pageA) {
+    await white.getByTestId('btn-settings').click();
+    await white.getByTestId('theme-green').click();
+    await white.keyboard.press('Escape');
+  }
+  await expect(white.locator('html')).toHaveAttribute('data-board', 'green');
+  await expect.poll(() => squarePaint(white, 'a8')).toBe(GREEN_LIGHT);
+  await expect.poll(() => squarePaint(white, 'b8')).toBe(GREEN_DARK);
+  if (shots) await shot(white, 'theme-green-desktop');
+
+  await white.setViewportSize({ width: 390, height: 844 });
+  await white.getByTestId('btn-settings').click();
+  await expect(white.getByTestId('settings-panel')).toBeVisible();
+  const boardBox = await white.getByTestId('board').boundingBox();
+  const panelBox = await white.getByTestId('settings-panel').boundingBox();
+  expect(boardBox).toBeTruthy();
+  expect(panelBox).toBeTruthy();
+  expect(overlaps(boardBox!, panelBox!)).toBe(false);
+  await white.getByTestId('theme-midnight').click();
+  await expect.poll(() => squarePaint(white, 'a8')).toBe(MIDNIGHT_LIGHT);
+  await expect.poll(() => squarePaint(white, 'b8')).toBe(MIDNIGHT_DARK);
+  await white.keyboard.press('Escape');
+  if (shots) await shot(white, 'theme-midnight-mobile');
+
+  await white.reload();
+  await expect(white.locator('html')).toHaveAttribute('data-board', 'midnight');
+  await expect(white.getByTestId('board')).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => squarePaint(white, 'a8')).toBe(MIDNIGHT_LIGHT);
+  await expect.poll(() => squarePaint(white, 'b8')).toBe(MIDNIGHT_DARK);
+  await expectUniformSquares(white, 36);
+  await expectUniformSquares(black, 36);
+
+  await contextA.close();
+  await contextB.close();
+});
+
+const GREEN_LIGHT = 'rgb(238, 238, 210)';
+const GREEN_DARK = 'rgb(118, 150, 86)';
+const MIDNIGHT_LIGHT = 'rgb(77, 90, 110)';
+const MIDNIGHT_DARK = 'rgb(35, 42, 54)';
+
+function paint(page: Page, selector: string) {
+  return page.locator(selector).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+}
+
+function squarePaint(page: Page, square: string) {
+  return page.getByTestId(`square-${square}`).evaluate((el) => getComputedStyle(el).backgroundColor);
+}
+
+function overlaps(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
 async function listenOnly(context: BrowserContext) {
   await context.addInitScript(() => {
     localStorage.setItem('yapchess-ack', '1');

@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { BRAND } from '../shared/brand';
 import { TIME_CONTROLS } from '../shared/time';
 import type { LobbyStats, TimeControlId, VoiceMode } from '../shared/types';
+import type { BoardThemeId } from './board-theme';
 import { MiniBoard } from './MiniBoard';
+import { Settings } from './settings';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -13,10 +15,12 @@ type Props = {
   timeControl: TimeControlId;
   voice: VoiceMode;
   soundOn: boolean;
+  theme: BoardThemeId;
   onTime: (id: TimeControlId) => void;
   onVoice: (mode: VoiceMode) => void;
   onNick: (nickname: string) => void;
   onSound: () => void;
+  onTheme: (id: BoardThemeId) => void;
   onFind: () => void;
   onInvite: () => void;
 };
@@ -112,9 +116,7 @@ export function Lobby(props: Props) {
           Invite a friend
         </button>
         <div className="fine">
-          <button type="button" className="texty" data-testid="btn-sound" onClick={props.onSound} aria-pressed={props.soundOn}>
-            Sounds {props.soundOn ? 'on' : 'off'}
-          </button>
+          <Settings theme={props.theme} soundOn={props.soundOn} onTheme={props.onTheme} onSound={props.onSound} />
           <a href={BRAND.handleUrl} target="_blank" rel="noreferrer">
             {BRAND.handle}
           </a>

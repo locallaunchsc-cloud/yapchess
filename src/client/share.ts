@@ -79,6 +79,13 @@ export async function downloadShareCard(input: {
   URL.revokeObjectURL(url);
 }
 
+function boardPaint(): { light: string; dark: string } {
+  const style = getComputedStyle(document.documentElement);
+  const light = style.getPropertyValue('--board-light').trim();
+  const dark = style.getPropertyValue('--board-dark').trim();
+  return { light: light || '#f0d9b5', dark: dark || '#b58863' };
+}
+
 function drawCard(
   ctx: CanvasRenderingContext2D,
   input: { result: GameResult; whiteName: string; blackName: string; fen: string; host: string },
@@ -121,7 +128,8 @@ function drawCard(
   for (let rank = 0; rank < 8; rank += 1) {
     for (let file = 0; file < 8; file += 1) {
       const light = (file + rank) % 2 === 0;
-      ctx.fillStyle = light ? '#f0d9b5' : '#b58863';
+      const colors = boardPaint();
+      ctx.fillStyle = light ? colors.light : colors.dark;
       ctx.fillRect(originX + file * square, originY + rank * square, square, square);
       const name = `${'abcdefgh'[file]}${8 - rank}`;
       const piece = pieces.get(name);

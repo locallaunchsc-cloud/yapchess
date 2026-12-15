@@ -1,5 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { applyBoardTheme, loadBoardTheme } from './board-theme';
+
+applyBoardTheme(loadBoardTheme());
 import '@fontsource/syne/700.css';
 import '@fontsource/syne/800.css';
 import '@fontsource/outfit/400.css';

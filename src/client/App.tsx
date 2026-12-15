@@ -6,6 +6,7 @@ import { nextStreak } from '../shared/streak';
 import { timeControlBlurb } from '../shared/time';
 import type { GameView, LobbyStats, SessionInfo, TimeControlId, VoiceMode } from '../shared/types';
 import { friendlyMicError, micAvailable, unlockAudio, useSpeaking } from './audio';
+import { loadBoardTheme, saveBoardTheme, type BoardThemeId } from './board-theme';
 import { isPromotion, playMove, type Promotion } from './chess-ui';
 import { GameScreen } from './GameScreen';
 import { AgeGate, Explainer, MicPrompt } from './gates';
@@ -50,6 +51,7 @@ export function App() {
   const [timeControl, setTimeControl] = useState<TimeControlId>(initialPrefs.timeControl);
   const [voiceMode, setVoiceMode] = useState<VoiceMode>(initialPrefs.voice);
   const [soundOn, setSoundOn] = useState(() => loadSound());
+  const [boardTheme, setBoardTheme] = useState<BoardThemeId>(() => loadBoardTheme());
   const [game, setGame] = useState<GameView | null>(null);
   const [optimistic, setOptimistic] = useState<Optimistic | null>(null);
   const [premove, setPremove] = useState<Premove | null>(null);
@@ -480,6 +482,7 @@ export function App() {
           timeControl={timeControl}
           voice={voiceMode}
           soundOn={soundOn}
+          theme={boardTheme}
           onTime={(id) => {
             prefsRef.current.timeControl = id;
             setTimeControl(id);
@@ -496,6 +499,10 @@ export function App() {
             setSoundOn(next);
             setSoundEnabled(next);
             saveSound(next);
+          }}
+          onTheme={(id) => {
+            setBoardTheme(id);
+            saveBoardTheme(id);
           }}
           onFind={() => begin({ type: 'queue' })}
           onInvite={() => begin({ type: 'invite' })}
@@ -543,6 +550,7 @@ export function App() {
           linkDown={linkDown}
           reactions={reactions}
           soundOn={soundOn}
+          theme={boardTheme}
           copied={copied}
           remoteAudioRef={remoteAudioRef}
           onMove={requestMove}
@@ -580,6 +588,10 @@ export function App() {
             setSoundOn(next);
             setSoundEnabled(next);
             saveSound(next);
+          }}
+          onTheme={(id) => {
+            setBoardTheme(id);
+            saveBoardTheme(id);
           }}
           onReport={() => socketRef.current?.emit('report', { note: '' })}
           onBlock={() => socketRef.current?.emit('block')}

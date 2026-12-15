@@ -1,0 +1,85 @@
+import { useEffect, useRef, useState } from 'react';
+import { BOARD_THEMES, type BoardThemeId } from './board-theme';
+
+type Props = {
+  theme: BoardThemeId;
+  soundOn: boolean;
+  onTheme: (id: BoardThemeId) => void;
+  onSound: () => void;
+};
+
+export function Settings({ theme, soundOn, onTheme, onSound }: Props) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="settings-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="texty gear"
+        data-testid="btn-settings"
+        aria-expanded={open}
+        aria-controls="board-settings"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Gear />
+        Settings
+      </button>
+      {open ? (
+        <div className="settings" id="board-settings" data-testid="settings-panel" role="dialog" aria-label="Settings">
+          <p className="settings-label">Board</p>
+          <div className="theme-grid" role="group" aria-label="Board theme">
+            {BOARD_THEMES.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className={theme === entry.id ? 'theme on' : 'theme'}
+                data-testid={`theme-${entry.id}`}
+                aria-pressed={theme === entry.id}
+                onClick={() => onTheme(entry.id)}
+              >
+                <span className="checker" aria-hidden="true">
+                  <i style={{ background: entry.light }} />
+                  <i style={{ background: entry.dark }} />
+                  <i style={{ background: entry.dark }} />
+                  <i style={{ background: entry.light }} />
+                </span>
+                {entry.name}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="texty sound-toggle" data-testid="btn-sound" aria-pressed={soundOn} onClick={onSound}>
+            Sounds {soundOn ? 'on' : 'off'}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Gear() {
+  return (
+    <svg className="gear-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M10.8 2.6h2.4l.4 2.2a7.6 7.6 0 0 1 1.8.8l2-1.1 1.7 1.7-1.1 2c.3.6.6 1.2.8 1.8l2.2.4v2.4l-2.2.4a7.6 7.6 0 0 1-.8 1.8l1.1 2-1.7 1.7-2-1.1a7.6 7.6 0 0 1-1.8.8l-.4 2.2h-2.4l-.4-2.2a7.6 7.6 0 0 1-1.8-.8l-2 1.1-1.7-1.7 1.1-2a7.6 7.6 0 0 1-.8-1.8l-2.2-.4V9.8l2.2-.4c.2-.6.5-1.2.8-1.8l-1.1-2 1.7-1.7 2 1.1c.6-.3 1.2-.6 1.8-.8l.4-2.2Zm1.2 6.1a3.3 3.3 0 1 0 0 6.6 3.3 3.3 0 0 0 0-6.6Z"
+      />
+    </svg>
+  );
+}
