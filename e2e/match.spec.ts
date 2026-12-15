@@ -115,6 +115,26 @@ async function touchDrag(page: Page, from: string, to: string) {
   );
 }
 
+async function expectUniformSquares(page: Page, minSide: number) {
+  const delta = await page.locator('.sq').evaluateAll((nodes) => {
+    const boxes = nodes.map((node) => {
+      const rect = node.getBoundingClientRect();
+      return { w: rect.width, h: rect.height };
+    });
+    if (boxes.length !== 64) return { count: boxes.length, max: 999, side: 0 };
+    const width = boxes[0]?.w ?? 0;
+    const height = boxes[0]?.h ?? 0;
+    let max = Math.abs(width - height);
+    for (const box of boxes) {
+      max = Math.max(max, Math.abs(box.w - width), Math.abs(box.h - height), Math.abs(box.w - box.h));
+    }
+    return { count: boxes.length, max, side: width };
+  });
+  expect(delta.count).toBe(64);
+  expect(delta.max).toBeLessThanOrEqual(1);
+  expect(delta.side).toBeGreaterThanOrEqual(minSide);
+}
+
 async function shot(page: Page, name: string) {
   fs.mkdirSync(ARTIFACTS, { recursive: true });
   await page.screenshot({ path: `${ARTIFACTS}/${name}.png` });
@@ -171,12 +191,26 @@ test('two strangers play a voiced game', async ({ browser }, info) => {
   await expect(white.getByTestId('board')).toHaveAttribute('data-turn', 'w');
   await expect.poll(async () => white.evaluate(() => window.__lastSound)).toBe('move');
 
-  if (shots) {
-    await shot(white, 'midgame-desktop');
-    await white.setViewportSize({ width: 390, height: 844 });
-    await shot(white, 'midgame-mobile');
-    await white.setViewportSize({ width: 1280, height: 800 });
+  const viewports = [
+    { width: 1280, height: 800, minSide: 60, desktop: true, mobile: false },
+    { width: 1440, height: 900, minSide: 70, desktop: false, mobile: false },
+    { width: 390, height: 844, minSide: 36, desktop: false, mobile: true },
+    { width: 768, height: 1024, minSide: 70, desktop: false, mobile: false },
+  ];
+  for (const viewport of viewports) {
+    await white.setViewportSize({ width: viewport.width, height: viewport.height });
+    await black.setViewportSize({ width: viewport.width, height: viewport.height });
+    await expectUniformSquares(white, viewport.minSide);
+    await expectUniformSquares(black, viewport.minSide);
+    if (!shots) continue;
+    if (viewport.desktop) {
+      await shot(white, 'midgame-desktop');
+      await shot(black, 'midgame-black');
+    }
+    if (viewport.mobile) await shot(white, 'midgame-mobile');
   }
+  await white.setViewportSize({ width: 1280, height: 800 });
+  await black.setViewportSize({ width: 1280, height: 800 });
 
   await drag(white, 'd2', 'd4');
   await expect(black.getByTestId('board')).toHaveAttribute('data-fen', /3PP3/);

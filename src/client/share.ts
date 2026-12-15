@@ -121,7 +121,7 @@ function drawCard(
   for (let rank = 0; rank < 8; rank += 1) {
     for (let file = 0; file < 8; file += 1) {
       const light = (file + rank) % 2 === 0;
-      ctx.fillStyle = light ? '#f3e6d0' : '#6b4c7a';
+      ctx.fillStyle = light ? '#f0d9b5' : '#b58863';
       ctx.fillRect(originX + file * square, originY + rank * square, square, square);
       const name = `${'abcdefgh'[file]}${8 - rank}`;
       const piece = pieces.get(name);
