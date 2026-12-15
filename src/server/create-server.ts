@@ -1,0 +1,274 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import { createServer as createHttp, type Server as HttpServer } from 'node:http';
+import { Server } from 'socket.io';
+import { isTimeControl } from '../shared/time';
+import type { TimeControlId, VoiceMode } from '../shared/types';
+import { loadConfig, turnConfigured, type AppConfig } from './config';
+import { Lobby } from './lobby';
+import { createLogger, type Logger } from './logger';
+import { systemScheduler } from './scheduler';
+
+export type RunningServer = {
+  url: string;
+  port: number;
+  lobby: Lobby;
+  close: () => Promise<void>;
+};
+
+export type StartOptions = Partial<AppConfig> & {
+  listen?: boolean;
+};
+
+export async function startServer(overrides: StartOptions = {}): Promise<RunningServer> {
+  const { listen = true, ...configOverrides } = overrides;
+  const config = loadConfig(configOverrides);
+  const log = createLogger(config.logLevel);
+  const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  const httpServer = createHttp(app);
+  const io = new Server(httpServer, {
+    cors: { origin: true, credentials: true },
+    maxHttpBufferSize: 1_000_000,
+  });
+
+  let lobby!: Lobby;
+  lobby = new Lobby({
+    config,
+    now: () => Date.now(),
+    random: Math.random,
+    schedule: systemScheduler(),
+    log,
+    emit: (playerId, event, payload) => {
+      const socketId = lobby.socketIdOf(playerId);
+      if (socketId) io.to(socketId).emit(event, payload);
+    },
+  });
+
+  app.use((req, res, next) => {
+    const started = Date.now();
+    res.on('finish', () => {
+      const fields = {
+        method: req.method,
+        path: req.path,
+        status: res.statusCode,
+        ms: Date.now() - started,
+      };
+      if (req.path === '/health') log.debug('http', fields);
+      else log.info('http', fields);
+    });
+    next();
+  });
+
+  app.get('/health', (_req, res) => {
+    res.json({
+      ok: true,
+      uptime: process.uptime(),
+      ...lobby.stats(),
+      turn: turnConfigured(config),
+    });
+  });
+
+  app.get('/config.json', (_req, res) => {
+    res.json({
+      iceServers: lobby.iceServers(),
+      publicUrl: config.publicUrl,
+      graceMs: config.graceMs,
+      flexWaitMs: config.flexWaitMs,
+      testHooks: config.testHooks,
+    });
+  });
+
+  if (config.testHooks) {
+    app.get('/debug/invariants', (_req, res) => {
+      const problems = lobby.invariants();
+      res.status(problems.length > 0 ? 500 : 200).json({
+        ok: problems.length === 0,
+        problems,
+        metrics: lobby.metrics(),
+        ...lobby.stats(),
+      });
+    });
+  }
+
+  mountClient(app, config, log);
+  bindSockets(io, lobby, log, config.maxPerIp);
+  lobby.start();
+
+  if (config.nodeEnv === 'production' && !config.publicUrl) {
+    log.warn('public_url_missing', { msg: 'Set PUBLIC_URL so invite links and social previews use the real origin.' });
+  }
+  if (!turnConfigured(config)) {
+    log.info('stun_only', { stun: config.stunUrls, hint: 'Set TURN_URLS, TURN_USERNAME, and TURN_CREDENTIAL for mobile networks.' });
+  } else {
+    log.info('turn_enabled', { urls: config.turnUrls.length });
+  }
+
+  if (listen) {
+    await new Promise<void>((resolve) => {
+      httpServer.listen(config.port, config.host, () => resolve());
+    });
+  }
+
+  const address = httpServer.address();
+  const port = typeof address === 'object' && address ? address.port : config.port;
+  const url = `http://127.0.0.1:${port}`;
+  log.info('listening', { url, testHooks: config.testHooks, graceMs: config.graceMs });
+
+  return {
+    url,
+    port,
+    lobby,
+    close: () => closeAll(httpServer, io, lobby),
+  };
+}
+
+function mountClient(app: express.Express, config: AppConfig, log: Logger) {
+  const clientDir = path.resolve(config.clientDir);
+  const indexPath = path.join(clientDir, 'index.html');
+  if (!fs.existsSync(indexPath)) {
+    log.warn('client_missing', { clientDir, hint: 'Run npm run build before npm start. Dev uses Vite on :5173.' });
+    return;
+  }
+  app.use(express.static(clientDir, { index: false, maxAge: '1h' }));
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      next();
+      return;
+    }
+    if (req.path.startsWith('/socket.io')) {
+      next();
+      return;
+    }
+    const html = fs.readFileSync(indexPath, 'utf8').replaceAll('__PUBLIC_URL__', config.publicUrl);
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'microphone=(self), camera=()');
+    res
+      .type('html')
+      .send(html);
+  });
+}
+
+function bindSockets(io: Server, lobby: Lobby, log: Logger, maxPerIp: number) {
+  const perIp = new Map<string, number>();
+  io.use((socket, next) => {
+    const ip = clientIp(socket.handshake.address, socket.handshake.headers['x-forwarded-for']);
+    const count = perIp.get(ip) ?? 0;
+    if (count >= maxPerIp) {
+      next(new Error('too many connections'));
+      return;
+    }
+    perIp.set(ip, count + 1);
+    socket.on('disconnect', () => {
+      const nextCount = (perIp.get(ip) ?? 1) - 1;
+      if (nextCount <= 0) perIp.delete(ip);
+      else perIp.set(ip, nextCount);
+    });
+    next();
+  });
+
+  io.on('connection', (socket) => {
+    let playerId: string | null = null;
+    log.info('connect', { socketId: socket.id });
+
+    socket.on('hello', (payload: unknown) => {
+      try {
+        const result = lobby.hello(socket.id, payload);
+        playerId = result.session.id;
+        if (result.replacedSocketId) {
+          const previous = io.sockets.sockets.get(result.replacedSocketId);
+          previous?.emit('replaced', {});
+          previous?.disconnect(true);
+        }
+      } catch (error) {
+        log.error('hello_failed', { error: errorText(error) });
+        socket.emit('error', { code: 'internal', message: 'Could not start a session.' });
+      }
+    });
+
+    const guard = (fn: () => void) => {
+      if (!playerId) {
+        socket.emit('error', { code: 'no_session', message: 'Still connecting…' });
+        return;
+      }
+      try {
+        fn();
+      } catch (error) {
+        log.error('socket_handler', { error: errorText(error), playerId });
+        socket.emit('error', { code: 'internal', message: 'Something went wrong.' });
+      }
+    };
+
+    socket.on('queue', (payload: unknown) =>
+      guard(() => {
+        const body = asRecord(payload);
+        if (!isTimeControl(body.timeControl)) {
+          socket.emit('error', { code: 'bad_time', message: 'Pick 1, 3, 5, or 10 minutes.' });
+          return;
+        }
+        const voice: VoiceMode = body.voice === 'listen' ? 'listen' : 'voice';
+        lobby.queue(playerId as string, body.timeControl as TimeControlId, voice);
+      }),
+    );
+    socket.on('leave_queue', () => guard(() => lobby.leaveQueue(playerId as string)));
+    socket.on('invite_create', (payload: unknown) => guard(() => lobby.createInvite(playerId as string, payload)));
+    socket.on('invite_cancel', () => guard(() => lobby.cancelInvite(playerId as string)));
+    socket.on('invite_join', (payload: unknown) => guard(() => lobby.joinInvite(playerId as string, payload)));
+    socket.on('move', (payload: unknown) => guard(() => lobby.move(playerId as string, payload)));
+    socket.on('resign', () => guard(() => lobby.resign(playerId as string)));
+    socket.on('next', () => guard(() => lobby.next(playerId as string)));
+    socket.on('offer_draw', () => guard(() => lobby.offerDraw(playerId as string)));
+    socket.on('respond_draw', (payload: unknown) => guard(() => lobby.respondDraw(playerId as string, payload)));
+    socket.on('rematch', () => guard(() => lobby.rematch(playerId as string)));
+    socket.on('block', () => guard(() => lobby.block(playerId as string)));
+    socket.on('report', (payload: unknown) => guard(() => lobby.report(playerId as string, payload)));
+    socket.on('reaction', (payload: unknown) => guard(() => lobby.reaction(playerId as string, payload)));
+    socket.on('set_nickname', (payload: unknown) => guard(() => lobby.setNickname(playerId as string, payload)));
+    socket.on('voice_state', (payload: unknown) => guard(() => lobby.setMuted(playerId as string, payload)));
+    socket.on('signal', (payload: unknown) => guard(() => lobby.signal(playerId as string, payload)));
+    socket.on('test_set_fen', (payload: unknown) =>
+      guard(() => {
+        const fen = asRecord(payload).fen;
+        if (typeof fen === 'string') lobby.testSetFen(playerId as string, fen);
+      }),
+    );
+
+    socket.on('disconnect', (reason) => {
+      log.info('disconnect', { socketId: socket.id, playerId, reason });
+      lobby.disconnect(socket.id);
+    });
+  });
+}
+
+function clientIp(address: string, forwarded: string | string[] | undefined): string {
+  if (typeof forwarded === 'string' && forwarded.length > 0) return forwarded.split(',')[0]?.trim() || address;
+  if (Array.isArray(forwarded) && forwarded[0]) return forwarded[0];
+  return address;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (value && typeof value === 'object') return value as Record<string, unknown>;
+  return {};
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function closeAll(httpServer: HttpServer, io: Server, lobby: Lobby) {
+  lobby.stop();
+  io.disconnectSockets(true);
+  httpServer.closeAllConnections?.();
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 1_000);
+    httpServer.close(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}

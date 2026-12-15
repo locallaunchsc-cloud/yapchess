@@ -1,0 +1,8 @@
+services:
+  yapchess:
+    build: .
+    ports:
+      - "8787:8787"
+    environment:
+      NODE_ENV: production
+      PUBLIC_URL: http://localhost:8787

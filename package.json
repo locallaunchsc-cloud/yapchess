@@ -1,0 +1,45 @@
+{
+  "name": "yapchess",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "YapChess — random voice-chat chess. Mic on, stranger across the board.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c magenta,cyan \"tsx watch --clear-screen=false src/server/index.ts\" \"vite --host 0.0.0.0\"",
+    "build": "vite build && esbuild src/server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js --sourcemap",
+    "start": "node dist/server.js",
+    "serve:e2e": "npm run build && ENABLE_TEST_HOOKS=1 RECONNECT_GRACE_MS=8000 PORT=4173 PUBLIC_URL=http://127.0.0.1:4173 NODE_ENV=production node dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:load": "tsx scripts/load-test.ts",
+    "check": "npm run typecheck && npm test && npm run test:e2e && npm run test:load"
+  },
+  "dependencies": {
+    "chess.js": "^1.4.0",
+    "express": "^5.1.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "socket.io": "^4.8.1",
+    "socket.io-client": "^4.8.1"
+  },
+  "devDependencies": {
+    "@fontsource/outfit": "^5.2.8",
+    "@fontsource/syne": "^5.2.7",
+    "@playwright/test": "^1.57.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.10.2",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.1.2",
+    "concurrently": "^9.2.1",
+    "esbuild": "^0.27.1",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.0.0",
+    "vitest": "^4.0.16"
+  }
+}

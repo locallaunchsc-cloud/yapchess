@@ -1,0 +1,94 @@
+import { randomNickname } from '../shared/names';
+import type { TimeControlId, VoiceMode } from '../shared/types';
+
+const IDENTITY = 'yapchess-session';
+const ACK = 'yapchess-ack';
+const INTRO = 'yapchess-intro';
+const STREAK = 'yapchess-streak';
+const SOUND = 'yapchess-sound';
+const PREFS = 'yapchess-prefs';
+
+export type Identity = { playerId: string; token: string; nickname: string };
+
+export function loadIdentity(): Identity | null {
+  try {
+    const raw = sessionStorage.getItem(IDENTITY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<Identity>;
+    if (!parsed.playerId || !parsed.token) return null;
+    return {
+      playerId: parsed.playerId,
+      token: parsed.token,
+      nickname: parsed.nickname || randomNickname(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveIdentity(identity: Identity) {
+  sessionStorage.setItem(IDENTITY, JSON.stringify(identity));
+}
+
+export function patchNickname(nickname: string) {
+  const current = loadIdentity();
+  if (!current) return;
+  saveIdentity({ ...current, nickname });
+}
+
+export function hasAck(): boolean {
+  return localStorage.getItem(ACK) === '1';
+}
+
+export function saveAck() {
+  localStorage.setItem(ACK, '1');
+}
+
+export function hasIntro(): boolean {
+  return localStorage.getItem(INTRO) === '1';
+}
+
+export function saveIntro() {
+  localStorage.setItem(INTRO, '1');
+}
+
+export function loadStreak(): number {
+  const value = Number(localStorage.getItem(STREAK) ?? '0');
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+export function saveStreak(value: number) {
+  localStorage.setItem(STREAK, String(Math.max(0, Math.floor(value))));
+}
+
+export function loadSound(): boolean {
+  return localStorage.getItem(SOUND) !== 'off';
+}
+
+export function saveSound(on: boolean) {
+  localStorage.setItem(SOUND, on ? 'on' : 'off');
+}
+
+export type Prefs = { timeControl: TimeControlId; voice: VoiceMode };
+
+export function loadPrefs(): Prefs {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PREFS) ?? '') as Partial<Prefs>;
+    const timeControl: TimeControlId =
+      parsed.timeControl === '1' || parsed.timeControl === '3' || parsed.timeControl === '5' || parsed.timeControl === '10'
+        ? parsed.timeControl
+        : '5';
+    return { timeControl, voice: parsed.voice === 'listen' ? 'listen' : 'voice' };
+  } catch {
+    return { timeControl: '5', voice: 'voice' };
+  }
+}
+
+export function savePrefs(prefs: Prefs) {
+  localStorage.setItem(PREFS, JSON.stringify(prefs));
+}
+
+export function joinCodeFromLocation(): string {
+  const raw = new URLSearchParams(window.location.search).get('play') ?? '';
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+}

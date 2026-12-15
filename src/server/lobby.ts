@@ -1,0 +1,1038 @@
+import crypto from 'node:crypto';
+import { Chess } from 'chess.js';
+import { randomNickname, sanitizeNickname } from '../shared/names';
+import { isTimeControl, shorterTime, timeControlMs } from '../shared/time';
+import {
+  isEmoji,
+  type Color,
+  type GameView,
+  type LobbyStats,
+  type SessionInfo,
+  type TimeControlId,
+  type VoiceMode,
+} from '../shared/types';
+import { iceServersFrom, type AppConfig } from './config';
+import { GameRoom } from './game-room';
+import type { Logger } from './logger';
+import type { Handle, Scheduler } from './scheduler';
+
+type Session = {
+  id: string;
+  token: string;
+  socketId: string | null;
+  nickname: string;
+  connected: boolean;
+  blocked: Set<string>;
+  skipTimes: number[];
+  lastReactionAt: number;
+  prefs: { timeControl: TimeControlId; voice: VoiceMode };
+  gameId: string | null;
+  color: Color | null;
+  inviteCode: string | null;
+  enqueuedAt: number | null;
+  disconnectedAt: number | null;
+  wantsQueue: boolean;
+};
+
+type Outbound = { id: string; event: string; payload: unknown };
+
+export type LobbyDeps = {
+  config: AppConfig;
+  now: () => number;
+  random: () => number;
+  schedule: Scheduler;
+  log: Logger;
+  emit: (playerId: string, event: string, payload: unknown) => void;
+};
+
+const TIME_IDS: TimeControlId[] = ['1', '3', '5', '10'];
+
+export class Lobby {
+  readonly config: AppConfig;
+  private readonly now: () => number;
+  private readonly random: () => number;
+  private readonly schedule: Scheduler;
+  private readonly log: Logger;
+  private readonly emit: LobbyDeps['emit'];
+  private readonly sessions = new Map<string, Session>();
+  private readonly bySocket = new Map<string, string>();
+  private readonly queues: Record<TimeControlId, string[]> = { '1': [], '3': [], '5': [], '10': [] };
+  private readonly games = new Map<string, GameRoom>();
+  private readonly invites = new Map<string, { hostId: string; createdAt: number }>();
+  private readonly graceTimers = new Map<string, Handle>();
+  private pending: Outbound[] = [];
+  private flushing = false;
+  private matching = false;
+  private matchAgain = false;
+  private loop: Handle | null = null;
+  private lastStats = 0;
+  private movesAccepted = 0;
+  private movesRejected = 0;
+  private matches = 0;
+  private skips = 0;
+  private reports = 0;
+
+  constructor(deps: LobbyDeps) {
+    this.config = deps.config;
+    this.now = deps.now;
+    this.random = deps.random;
+    this.schedule = deps.schedule;
+    this.log = deps.log;
+    this.emit = deps.emit;
+  }
+
+  start() {
+    this.loop?.cancel();
+    this.loop = this.schedule.every(100, () => this.pump());
+  }
+
+  stop() {
+    this.loop?.cancel();
+    this.loop = null;
+    for (const handle of this.graceTimers.values()) handle.cancel();
+    this.graceTimers.clear();
+  }
+
+  pump() {
+    this.onTick();
+    this.tryMatch();
+    this.broadcastStats(false);
+    this.flush();
+  }
+
+  socketIdOf(playerId: string): string | null {
+    return this.sessions.get(playerId)?.socketId ?? null;
+  }
+
+  stats(): LobbyStats {
+    let playersOnline = 0;
+    for (const session of this.sessions.values()) if (session.connected) playersOnline += 1;
+    let gamesInProgress = 0;
+    for (const game of this.games.values()) if (!game.result) gamesInProgress += 1;
+    let queue = 0;
+    for (const ids of Object.values(this.queues)) queue += ids.length;
+    return { playersOnline, gamesInProgress, queue };
+  }
+
+  metrics() {
+    return {
+      movesAccepted: this.movesAccepted,
+      movesRejected: this.movesRejected,
+      matches: this.matches,
+      skips: this.skips,
+      reports: this.reports,
+    };
+  }
+
+  iceServers() {
+    return iceServersFrom(this.config);
+  }
+
+  inspect(playerId: string) {
+    const game = this.gameOf(playerId);
+    if (!game) return null;
+    return {
+      id: game.id,
+      fen: game.chess.fen(),
+      whiteMs: game.whiteMs,
+      blackMs: game.blackMs,
+      running: game.clockRunning,
+      result: game.result,
+      whiteConnected: game.whiteConnected,
+      blackConnected: game.blackConnected,
+      turn: game.chess.turn(),
+      mode: game.mode,
+      timeControl: game.timeControl,
+      whiteId: game.whiteId,
+      blackId: game.blackId,
+    };
+  }
+
+  invariants(): string[] {
+    const problems: string[] = [];
+    const seated = new Map<string, string>();
+    for (const session of this.sessions.values()) {
+      if (session.connected && !session.socketId) problems.push(`connected without socket ${session.id}`);
+      if (!session.connected && session.socketId) problems.push(`socket while disconnected ${session.id}`);
+      if (session.socketId && this.bySocket.get(session.socketId) !== session.id) {
+        problems.push(`socket map mismatch ${session.id}`);
+      }
+      if (session.gameId) {
+        if (seated.has(session.id)) problems.push(`player in two games ${session.id}`);
+        seated.set(session.id, session.gameId);
+        const game = this.games.get(session.gameId);
+        if (!game) problems.push(`dangling game ${session.id}`);
+        else if (game.whiteId !== session.id && game.blackId !== session.id) {
+          problems.push(`not seated ${session.id}`);
+        }
+      }
+      if (session.enqueuedAt != null) {
+        const listed = TIME_IDS.some((tc) => this.queues[tc].includes(session.id));
+        if (!listed) problems.push(`queue flag orphan ${session.id}`);
+        if (session.gameId) {
+          const game = this.games.get(session.gameId);
+          if (game && !game.result) problems.push(`active player queued ${session.id}`);
+        }
+      }
+    }
+    const seenQueue = new Set<string>();
+    for (const tc of TIME_IDS) {
+      for (const id of this.queues[tc]) {
+        if (seenQueue.has(id)) problems.push(`duplicate queue ${id}`);
+        seenQueue.add(id);
+        const session = this.sessions.get(id);
+        if (!session) problems.push(`queue ghost ${id}`);
+        else if (session.enqueuedAt == null) problems.push(`queued without flag ${id}`);
+      }
+    }
+    for (const game of this.games.values()) {
+      if (game.whiteId === game.blackId) problems.push(`self match ${game.id}`);
+      const history = game.chess.history();
+      if (history.length === 0) continue;
+      try {
+        const replay = new Chess();
+        for (const san of history) replay.move(san);
+        if (replay.fen() !== game.chess.fen()) problems.push(`replay mismatch ${game.id}`);
+      } catch {
+        problems.push(`replay threw ${game.id}`);
+      }
+    }
+    return problems;
+  }
+
+  hello(socketId: string, payload: unknown) {
+    const body = asRecord(payload);
+    const wantId = typeof body.playerId === 'string' ? body.playerId : '';
+    const token = typeof body.token === 'string' ? body.token : '';
+    let expired = false;
+    let resumed = false;
+    let session: Session | undefined;
+    if (wantId && token) {
+      const existing = this.sessions.get(wantId);
+      if (existing && existing.token === token) {
+        session = existing;
+        resumed = true;
+      } else expired = true;
+    }
+    let replacedSocketId: string | null = null;
+    if (!session) session = this.makeSession(body.nickname);
+    else {
+      session.nickname = sanitizeNickname(body.nickname, session.nickname);
+      if (session.socketId && session.socketId !== socketId) {
+        replacedSocketId = session.socketId;
+        this.bySocket.delete(session.socketId);
+      }
+    }
+    session.socketId = socketId;
+    session.connected = true;
+    session.disconnectedAt = null;
+    this.bySocket.set(socketId, session.id);
+    this.clearGrace(session.id);
+
+    this.send(session.id, 'session', this.sessionInfo(session, expired, resumed));
+
+    if (session.gameId) {
+      const game = this.games.get(session.gameId);
+      if (!game || !session.color) {
+        session.gameId = null;
+        session.color = null;
+      } else {
+        const wasGone = session.color === 'w' ? !game.whiteConnected : !game.blackConnected;
+        game.setNickname(session.id, session.nickname);
+        game.setPresence(session.color, true, this.now());
+        if (game.result && !game.endNotified) this.onGameEnded(game);
+        else this.send(session.id, 'state', { game: game.view(session.id, this.now()) });
+        const opponent = game.opponentId(session.id);
+        if (opponent && wasGone) {
+          this.send(opponent, 'opponent_reconnected', {});
+          this.send(session.id, 'voice_restart', {});
+          this.send(opponent, 'voice_restart', {});
+        }
+      }
+    } else if (session.wantsQueue) {
+      this.removeFromQueue(session.id);
+      session.enqueuedAt = this.now();
+      this.queues[session.prefs.timeControl].push(session.id);
+      this.send(session.id, 'queued', {
+        timeControl: session.prefs.timeControl,
+        since: session.enqueuedAt,
+        flexWaitMs: this.config.flexWaitMs,
+      });
+      this.tryMatch();
+    } else if (session.inviteCode && this.invites.has(session.inviteCode)) {
+      this.send(session.id, 'invite', { code: session.inviteCode });
+    }
+
+    this.broadcastStats(true);
+    this.flush();
+    return { session, replacedSocketId, expired, resumed };
+  }
+
+  disconnect(socketId: string) {
+    const playerId = this.bySocket.get(socketId);
+    if (!playerId) return;
+    const session = this.sessions.get(playerId);
+    if (!session || session.socketId !== socketId) return;
+    this.bySocket.delete(socketId);
+    session.socketId = null;
+    session.connected = false;
+    session.disconnectedAt = this.now();
+    session.wantsQueue = session.enqueuedAt != null;
+    this.removeFromQueue(session.id);
+
+    if (session.gameId && session.color) {
+      const game = this.games.get(session.gameId);
+      if (game && !game.result) {
+        game.setPresence(session.color, false, this.now());
+        if (game.result) this.onGameEnded(game);
+        else {
+          const opponent = game.opponentId(session.id);
+          if (opponent) {
+            this.send(opponent, 'opponent_disconnected', {
+              graceMs: this.config.graceMs,
+              serverNow: this.now(),
+            });
+          }
+          this.armGrace(session.id);
+        }
+      } else this.armGrace(session.id);
+    } else this.armGrace(session.id);
+
+    this.broadcastStats(true);
+    this.flush();
+  }
+
+  queue(playerId: string, timeControl: TimeControlId, voice: VoiceMode) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    session.prefs = { timeControl, voice };
+    if (session.gameId) {
+      const game = this.games.get(session.gameId);
+      if (game && !game.result) {
+        this.send(session.id, 'error', { code: 'in_game', message: 'Finish or skip this game first.' });
+        this.flush();
+        return;
+      }
+      if (game) this.markLeft(game, session);
+    }
+    if (session.inviteCode) {
+      this.invites.delete(session.inviteCode);
+      session.inviteCode = null;
+    }
+    this.removeFromQueue(session.id);
+    session.enqueuedAt = this.now();
+    session.wantsQueue = true;
+    this.queues[timeControl].push(session.id);
+    this.send(session.id, 'queued', {
+      timeControl,
+      since: session.enqueuedAt,
+      flexWaitMs: this.config.flexWaitMs,
+    });
+    this.tryMatch();
+    this.broadcastStats(true);
+    this.flush();
+  }
+
+  leaveQueue(playerId: string) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    session.wantsQueue = false;
+    this.removeFromQueue(session.id);
+    this.send(session.id, 'queue_left', {});
+    this.broadcastStats(true);
+    this.flush();
+  }
+
+  createInvite(playerId: string, payload: unknown = {}) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    const body = asRecord(payload);
+    if (isTimeControl(body.timeControl)) session.prefs.timeControl = body.timeControl;
+    if (body.voice === 'listen' || body.voice === 'voice') session.prefs.voice = body.voice;
+    if (session.gameId) {
+      const game = this.games.get(session.gameId);
+      if (game && !game.result) {
+        this.send(session.id, 'error', { code: 'in_game', message: 'Leave this game before inviting.' });
+        this.flush();
+        return;
+      }
+      if (game) this.markLeft(game, session);
+    }
+    this.removeFromQueue(session.id);
+    session.wantsQueue = false;
+    if (session.inviteCode) this.invites.delete(session.inviteCode);
+    let code = this.makeCode();
+    for (let attempt = 0; attempt < 5 && this.invites.has(code); attempt += 1) code = this.makeCode();
+    session.inviteCode = code;
+    this.invites.set(code, { hostId: session.id, createdAt: this.now() });
+    this.send(session.id, 'invite', { code });
+    this.flush();
+  }
+
+  cancelInvite(playerId: string) {
+    const session = this.sessions.get(playerId);
+    if (!session?.inviteCode) return;
+    this.invites.delete(session.inviteCode);
+    session.inviteCode = null;
+    this.send(session.id, 'invite_cancelled', {});
+    this.flush();
+  }
+
+  joinInvite(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    const body = asRecord(payload);
+    const code = typeof body.code === 'string' ? body.code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) : '';
+    const voice: VoiceMode = body.voice === 'listen' ? 'listen' : 'voice';
+    session.prefs = { ...session.prefs, voice };
+    const invite = this.invites.get(code);
+    if (!invite) {
+      this.send(session.id, 'error', { code: 'invite_missing', message: "That invite expired or doesn't exist." });
+      this.flush();
+      return;
+    }
+    if (invite.hostId === session.id) {
+      this.send(session.id, 'error', {
+        code: 'invite_self',
+        message: "Share this link with a friend — you're already in the room.",
+      });
+      this.flush();
+      return;
+    }
+    const host = this.sessions.get(invite.hostId);
+    if (!host) {
+      this.invites.delete(code);
+      this.send(session.id, 'error', { code: 'invite_missing', message: 'That invite is gone.' });
+      this.flush();
+      return;
+    }
+    if (this.inActiveGame(host) || this.inActiveGame(session)) {
+      this.send(session.id, 'error', {
+        code: 'invite_busy',
+        message: "Someone's already in a game. Try again in a minute.",
+      });
+      this.flush();
+      return;
+    }
+    this.invites.delete(code);
+    host.inviteCode = null;
+    this.removeFromQueue(host.id);
+    this.removeFromQueue(session.id);
+    host.wantsQueue = false;
+    session.wantsQueue = false;
+    this.createGame(host.id, session.id, host.prefs.timeControl, 'invite');
+    this.flush();
+  }
+
+  move(playerId: string, payload: unknown) {
+    const game = this.gameOf(playerId);
+    if (!game) return;
+    const body = asRecord(payload);
+    const from = typeof body.from === 'string' ? body.from : '';
+    const to = typeof body.to === 'string' ? body.to : '';
+    const promotion = typeof body.promotion === 'string' ? body.promotion : undefined;
+    const result = game.move(playerId, from, to, promotion, this.now());
+    if (!result.ok) {
+      this.movesRejected += 1;
+      this.log.debug('move_rejected', { playerId, reason: result.reason, from, to });
+      this.send(playerId, 'move_rejected', { reason: result.reason });
+      this.send(playerId, 'state', { game: game.view(playerId, this.now()) });
+      this.flush();
+      return;
+    }
+    this.movesAccepted += 1;
+    this.pushMoved(game, result);
+    if (game.result) this.onGameEnded(game);
+    this.flush();
+  }
+
+  resign(playerId: string) {
+    const game = this.gameOf(playerId);
+    if (!game) return;
+    const result = game.resign(playerId, this.now(), 'resignation');
+    if (result.ok && !result.already) this.onGameEnded(game);
+    this.flush();
+  }
+
+  next(playerId: string) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    const retry = this.skipRetry(session, this.now());
+    if (retry != null) {
+      this.send(session.id, 'error', {
+        code: 'slow_down',
+        message: 'Easy — give it a second before the next stranger.',
+        retryAfterMs: retry,
+      });
+      this.flush();
+      return;
+    }
+    session.skipTimes.push(this.now());
+    if (session.gameId) {
+      const game = this.games.get(session.gameId);
+      if (game && !game.result) {
+        game.resign(session.id, this.now(), 'skip');
+        this.skips += 1;
+        this.onGameEnded(game);
+      }
+      const opponent = game?.opponentId(session.id);
+      if (opponent) session.blocked.add(opponent);
+      if (game) this.markLeft(game, session);
+    }
+    this.queue(session.id, session.prefs.timeControl, session.prefs.voice);
+  }
+
+  offerDraw(playerId: string) {
+    const game = this.gameOf(playerId);
+    if (!game) return;
+    const result = game.offerDraw(playerId, this.now());
+    if (!result.ok) this.send(playerId, 'error', { code: result.reason, message: "Can't offer a draw now." });
+    else if (result.agreed) this.onGameEnded(game);
+    else this.pushState(game);
+    this.flush();
+  }
+
+  respondDraw(playerId: string, payload: unknown) {
+    const game = this.gameOf(playerId);
+    if (!game) return;
+    const accept = Boolean(asRecord(payload).accept);
+    const result = game.respondDraw(playerId, accept, this.now());
+    if (!result.ok) this.send(playerId, 'error', { code: result.reason, message: 'No draw offer to answer.' });
+    else if (result.agreed) this.onGameEnded(game);
+    else this.pushState(game);
+    this.flush();
+  }
+
+  rematch(playerId: string) {
+    const session = this.sessions.get(playerId);
+    const game = session?.gameId ? this.games.get(session.gameId) : undefined;
+    if (!session || !game?.result || game.rematchStarted) return;
+    if (game.whiteLeft || game.blackLeft || !game.bothConnected()) {
+      this.send(session.id, 'error', { code: 'opponent_left', message: 'They already left. Find a new stranger.' });
+      this.flush();
+      return;
+    }
+    if (session.color === 'w') game.rematchWhite = true;
+    if (session.color === 'b') game.rematchBlack = true;
+    if (game.rematchWhite && game.rematchBlack) {
+      game.rematchStarted = true;
+      const previousWhite = game.whiteId;
+      const previousBlack = game.blackId;
+      const tc = game.timeControl;
+      const mode = game.mode;
+      const whiteSession = this.sessions.get(previousWhite);
+      const blackSession = this.sessions.get(previousBlack);
+      if (whiteSession) this.markLeft(game, whiteSession);
+      if (blackSession) this.markLeft(game, blackSession);
+      // Swap colors: the player who had black moves first this time.
+      this.createGame(previousBlack, previousWhite, tc, mode, previousBlack, false);
+    } else this.pushState(game);
+    this.flush();
+  }
+
+  block(playerId: string) {
+    const session = this.sessions.get(playerId);
+    const game = this.gameOf(playerId);
+    const opponent = game?.opponentId(playerId);
+    if (session && opponent) session.blocked.add(opponent);
+    this.send(playerId, 'blocked', { ok: true });
+    this.flush();
+  }
+
+  report(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    const noteRaw = asRecord(payload).note;
+    const note = typeof noteRaw === 'string' ? noteRaw.slice(0, 280) : '';
+    const game = this.gameOf(playerId);
+    const opponent = game?.opponentId(playerId) ?? null;
+    if (opponent) session.blocked.add(opponent);
+    this.reports += 1;
+    this.log.info('report', { reporter: session.id, reported: opponent, gameId: game?.id ?? null, note });
+    this.send(playerId, 'report_ack', {});
+    this.flush();
+  }
+
+  reaction(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    const game = this.gameOf(playerId);
+    if (!session || !game) return;
+    const emoji = asRecord(payload).emoji;
+    if (!isEmoji(emoji)) return;
+    const now = this.now();
+    if (now - session.lastReactionAt < 400) return;
+    session.lastReactionAt = now;
+    for (const id of [game.whiteId, game.blackId]) {
+      this.send(id, 'reaction', { emoji, yours: id === session.id });
+    }
+    this.flush();
+  }
+
+  setNickname(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    const raw = asRecord(payload).nickname ?? payload;
+    session.nickname = sanitizeNickname(raw, session.nickname);
+    const game = this.gameOf(playerId);
+    if (game) {
+      game.setNickname(session.id, session.nickname);
+      this.pushState(game);
+    }
+    this.send(session.id, 'nick', { nickname: session.nickname });
+    this.flush();
+  }
+
+  setMuted(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    const game = this.gameOf(playerId);
+    if (!session || !game) return;
+    const muted = asRecord(payload).muted === true;
+    const opponent = game.opponentId(session.id);
+    if (opponent) this.send(opponent, 'peer_voice', { muted, mode: session.prefs.voice });
+    this.flush();
+  }
+
+  signal(playerId: string, payload: unknown) {
+    if (!isSignal(payload)) return;
+    if (JSON.stringify(payload).length > 100_000) return;
+    const game = this.gameOf(playerId);
+    if (!game) return;
+    const opponent = game.opponentId(playerId);
+    if (!opponent) return;
+    this.send(opponent, 'signal', payload);
+    this.flush();
+  }
+
+  testSetFen(playerId: string, fen: string) {
+    if (!this.config.testHooks) return;
+    const game = this.gameOf(playerId);
+    if (!game) return;
+    if (!game.setFen(fen, this.now())) {
+      this.send(playerId, 'error', { code: 'bad_fen', message: 'Invalid FEN' });
+      this.flush();
+      return;
+    }
+    this.pushState(game);
+    if (game.result) this.onGameEnded(game);
+    this.flush();
+  }
+
+  private makeSession(nickname: unknown): Session {
+    const session: Session = {
+      id: crypto.randomUUID(),
+      token: crypto.randomBytes(24).toString('base64url'),
+      socketId: null,
+      nickname: sanitizeNickname(nickname, randomNickname()),
+      connected: false,
+      blocked: new Set(),
+      skipTimes: [],
+      lastReactionAt: 0,
+      prefs: { timeControl: '5', voice: 'voice' },
+      gameId: null,
+      color: null,
+      inviteCode: null,
+      enqueuedAt: null,
+      disconnectedAt: null,
+      wantsQueue: false,
+    };
+    this.sessions.set(session.id, session);
+    return session;
+  }
+
+  private sessionInfo(session: Session, expired: boolean, resumed: boolean): SessionInfo {
+    return {
+      playerId: session.id,
+      token: session.token,
+      nickname: session.nickname,
+      iceServers: this.iceServers(),
+      testHooks: this.config.testHooks,
+      expired,
+      resumed,
+      flexWaitMs: this.config.flexWaitMs,
+      graceMs: this.config.graceMs,
+      stats: this.stats(),
+    };
+  }
+
+  private gameOf(playerId: string): GameRoom | null {
+    const session = this.sessions.get(playerId);
+    if (!session?.gameId) return null;
+    return this.games.get(session.gameId) ?? null;
+  }
+
+  private inActiveGame(session: Session): boolean {
+    if (!session.gameId) return false;
+    const game = this.games.get(session.gameId);
+    return Boolean(game && !game.result);
+  }
+
+  private tryMatch() {
+    if (this.matching) {
+      this.matchAgain = true;
+      return;
+    }
+    this.matching = true;
+    try {
+      do {
+        this.matchAgain = false;
+        for (const tc of TIME_IDS) {
+          this.compact(tc);
+          this.matchStrict(tc);
+        }
+        this.matchFlexible();
+      } while (this.matchAgain);
+    } finally {
+      this.matching = false;
+    }
+  }
+
+  private matchStrict(tc: TimeControlId) {
+    const queue = this.queues[tc];
+    let matched = true;
+    while (matched) {
+      matched = false;
+      for (let i = 0; i < queue.length && !matched; i += 1) {
+        const a = queue[i];
+        if (!a) continue;
+        for (let j = i + 1; j < queue.length; j += 1) {
+          const b = queue[j];
+          if (!b || this.isBlocked(a, b)) continue;
+          this.removeFromQueue(a);
+          this.removeFromQueue(b);
+          this.createGame(a, b, tc, 'random');
+          matched = true;
+          break;
+        }
+      }
+    }
+  }
+
+  private matchFlexible() {
+    const now = this.now();
+    const waiting: { id: string; tc: TimeControlId; at: number }[] = [];
+    for (const tc of TIME_IDS) {
+      for (const id of this.queues[tc]) {
+        const session = this.sessions.get(id);
+        if (!session || !this.canQueue(id)) continue;
+        waiting.push({ id, tc, at: session.enqueuedAt ?? now });
+      }
+    }
+    waiting.sort((a, b) => a.at - b.at);
+    const used = new Set<string>();
+    for (const seeker of waiting) {
+      if (used.has(seeker.id)) continue;
+      if (now - seeker.at < this.config.flexWaitMs) continue;
+      let partner: (typeof waiting)[number] | null = null;
+      for (const candidate of waiting) {
+        if (candidate.id === seeker.id || used.has(candidate.id)) continue;
+        if (candidate.tc === seeker.tc) continue;
+        if (this.isBlocked(seeker.id, candidate.id)) continue;
+        partner = candidate;
+        break;
+      }
+      if (!partner) continue;
+      used.add(seeker.id);
+      used.add(partner.id);
+      this.removeFromQueue(seeker.id);
+      this.removeFromQueue(partner.id);
+      this.createGame(seeker.id, partner.id, shorterTime(seeker.tc, partner.tc), 'random');
+    }
+  }
+
+  private makeCode(): string {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = crypto.randomBytes(6);
+    let code = '';
+    for (let index = 0; index < 6; index += 1) {
+      code += alphabet[bytes[index]! % alphabet.length] ?? 'A';
+    }
+    return code;
+  }
+
+  private canQueue(id: string): boolean {
+    const session = this.sessions.get(id);
+    if (!session || !session.connected || session.enqueuedAt == null) return false;
+    if (session.gameId) {
+      const game = this.games.get(session.gameId);
+      if (game && !game.result) return false;
+    }
+    return true;
+  }
+
+  private compact(tc: TimeControlId) {
+    const queue = this.queues[tc];
+    for (let i = queue.length - 1; i >= 0; i -= 1) {
+      const id = queue[i];
+      if (!id || this.canQueue(id)) continue;
+      queue.splice(i, 1);
+      const session = this.sessions.get(id);
+      if (session && !TIME_IDS.some((key) => this.queues[key].includes(id))) session.enqueuedAt = null;
+    }
+  }
+
+  private isBlocked(a: string, b: string): boolean {
+    const left = this.sessions.get(a);
+    const right = this.sessions.get(b);
+    if (!left || !right) return true;
+    return left.blocked.has(b) || right.blocked.has(a);
+  }
+
+  private createGame(
+    aId: string,
+    bId: string,
+    tc: TimeControlId,
+    mode: 'random' | 'invite',
+    fixedWhiteId?: string,
+    freshVoice = true,
+  ) {
+    if (aId === bId) return;
+    const a = this.sessions.get(aId);
+    const b = this.sessions.get(bId);
+    if (!a || !b) return;
+    this.detachFinished(a);
+    this.detachFinished(b);
+    if (a.gameId || b.gameId) {
+      this.log.error('refused double seat', { a: a.gameId, b: b.gameId });
+      return;
+    }
+    const aWhite = fixedWhiteId ? fixedWhiteId === a.id : this.random() < 0.5;
+    const white = aWhite ? a : b;
+    const black = aWhite ? b : a;
+    const game = new GameRoom({
+      id: crypto.randomUUID(),
+      mode,
+      timeControl: tc,
+      initialMs: timeControlMs(tc),
+      now: this.now(),
+      white: { id: white.id, nickname: white.nickname, voice: white.prefs.voice },
+      black: { id: black.id, nickname: black.nickname, voice: black.prefs.voice },
+    });
+    this.games.set(game.id, game);
+    this.bind(white, game, 'w');
+    this.bind(black, game, 'b');
+    this.matches += 1;
+    this.log.info('matched', { gameId: game.id, timeControl: tc, mode, white: white.id, black: black.id });
+    const now = this.now();
+    this.send(white.id, 'matched', { game: game.view(white.id, now), freshVoice });
+    this.send(black.id, 'matched', { game: game.view(black.id, now), freshVoice });
+    this.broadcastStats(true);
+  }
+
+  private bind(session: Session, game: GameRoom, color: Color) {
+    session.gameId = game.id;
+    session.color = color;
+    session.enqueuedAt = null;
+    session.wantsQueue = false;
+    if (session.inviteCode) {
+      this.invites.delete(session.inviteCode);
+      session.inviteCode = null;
+    }
+  }
+
+  private detachFinished(session: Session) {
+    if (!session.gameId) return;
+    const game = this.games.get(session.gameId);
+    if (!game) {
+      session.gameId = null;
+      session.color = null;
+      return;
+    }
+    if (!game.result) return;
+    this.markLeft(game, session);
+  }
+
+  private markLeft(game: GameRoom, session: Session) {
+    if (game.whiteId === session.id) game.whiteLeft = true;
+    if (game.blackId === session.id) game.blackLeft = true;
+    if (session.gameId === game.id) {
+      session.gameId = null;
+      session.color = null;
+    }
+    if (game.whiteLeft && game.blackLeft) this.games.delete(game.id);
+  }
+
+  private removeFromQueue(id: string) {
+    for (const tc of TIME_IDS) {
+      const queue = this.queues[tc];
+      const index = queue.indexOf(id);
+      if (index >= 0) queue.splice(index, 1);
+    }
+    const session = this.sessions.get(id);
+    if (session) session.enqueuedAt = null;
+  }
+
+  private onTick() {
+    const now = this.now();
+    for (const game of this.games.values()) {
+      if (game.result || !game.clockRunning) continue;
+      const ended = game.tick(now);
+      if (ended) this.onGameEnded(game);
+      else if (now - game.lastClockBroadcast >= 1000) {
+        game.lastClockBroadcast = now;
+        for (const id of [game.whiteId, game.blackId]) {
+          if (!this.sessions.get(id)?.connected) continue;
+          const view = game.view(id, now);
+          this.send(id, 'clock', {
+            whiteMs: view.whiteMs,
+            blackMs: view.blackMs,
+            serverNow: now,
+            clockRunning: view.clockRunning,
+            turn: view.turn,
+          });
+        }
+      }
+    }
+  }
+
+  private onGameEnded(game: GameRoom) {
+    if (game.endNotified) return;
+    game.endNotified = true;
+    this.log.info('game_over', { gameId: game.id, result: game.result });
+    const now = this.now();
+    for (const id of [game.whiteId, game.blackId]) {
+      if (!this.sessions.get(id)?.connected) continue;
+      this.send(id, 'game_over', { game: game.view(id, now) });
+    }
+    this.broadcastStats(true);
+  }
+
+  private pushState(game: GameRoom) {
+    const now = this.now();
+    for (const id of [game.whiteId, game.blackId]) {
+      if (this.sessions.get(id)?.connected) this.send(id, 'state', { game: game.view(id, now) });
+    }
+  }
+
+  private pushMoved(
+    game: GameRoom,
+    result: { san: string; flags: string; color: Color },
+  ) {
+    const now = this.now();
+    for (const id of [game.whiteId, game.blackId]) {
+      if (!this.sessions.get(id)?.connected) continue;
+      this.send(id, 'moved', {
+        game: game.view(id, now),
+        san: result.san,
+        flags: result.flags,
+        color: result.color,
+        from: game.lastMove?.from,
+        to: game.lastMove?.to,
+      });
+    }
+  }
+
+  private armGrace(playerId: string) {
+    this.clearGrace(playerId);
+    const grace = this.schedule.after(this.config.graceMs, () => {
+      this.graceExpired(playerId);
+      this.flush();
+    });
+    this.graceTimers.set(playerId, grace);
+    this.schedule.after(this.config.graceMs + this.config.idleMs, () => {
+      this.dropIfIdle(playerId);
+      this.flush();
+    });
+  }
+
+  private clearGrace(playerId: string) {
+    this.graceTimers.get(playerId)?.cancel();
+    this.graceTimers.delete(playerId);
+  }
+
+  private graceExpired(playerId: string) {
+    this.graceTimers.delete(playerId);
+    const session = this.sessions.get(playerId);
+    if (!session || session.connected) return;
+    session.wantsQueue = false;
+    if (session.inviteCode) {
+      this.invites.delete(session.inviteCode);
+      session.inviteCode = null;
+    }
+    if (!session.gameId) return;
+    const game = this.games.get(session.gameId);
+    if (!game) {
+      session.gameId = null;
+      session.color = null;
+      return;
+    }
+    if (!game.result) {
+      const opponentId = game.opponentId(session.id);
+      const opponent = opponentId ? this.sessions.get(opponentId) : undefined;
+      if (opponent?.connected && opponentId) {
+        const winner = game.colorOf(opponentId);
+        if (winner) game.winByDisconnect(winner);
+        this.onGameEnded(game);
+      } else {
+        game.abandon();
+        this.onGameEnded(game);
+      }
+    }
+  }
+
+  private dropIfIdle(playerId: string) {
+    const session = this.sessions.get(playerId);
+    if (!session || session.connected) return;
+    if (session.gameId) {
+      const game = this.games.get(session.gameId);
+      if (game && !game.result) return;
+      if (game) this.markLeft(game, session);
+    }
+    if (session.inviteCode) this.invites.delete(session.inviteCode);
+    this.removeFromQueue(session.id);
+    if (session.socketId) this.bySocket.delete(session.socketId);
+    this.sessions.delete(session.id);
+  }
+
+  private skipRetry(session: Session, now: number): number | null {
+    session.skipTimes = session.skipTimes.filter((stamp) => now - stamp < this.config.skipWindowMs);
+    if (session.skipTimes.length < this.config.skipLimit) return null;
+    const oldest = session.skipTimes[0] ?? now;
+    return Math.max(0, this.config.skipWindowMs - (now - oldest));
+  }
+
+  private broadcastStats(force: boolean) {
+    const now = this.now();
+    if (!force && now - this.lastStats < 2000) return;
+    this.lastStats = now;
+    const stats = this.stats();
+    for (const session of this.sessions.values()) {
+      if (session.connected) this.send(session.id, 'stats', stats);
+    }
+  }
+
+  private send(id: string, event: string, payload: unknown) {
+    this.pending.push({ id, event, payload });
+  }
+
+  private flush() {
+    if (this.flushing) return;
+    this.flushing = true;
+    try {
+      while (this.pending.length > 0) {
+        const batch = this.pending.splice(0);
+        for (const message of batch) this.emit(message.id, message.event, message.payload);
+      }
+    } finally {
+      this.flushing = false;
+    }
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (value && typeof value === 'object') return value as Record<string, unknown>;
+  return {};
+}
+
+function isSignal(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const body = value as Record<string, unknown>;
+  if (body.description != null && typeof body.description !== 'object') return false;
+  if (body.candidate != null && typeof body.candidate !== 'object') return false;
+  return body.description != null || body.candidate != null;
+}
+
+export function parseTimeControl(value: unknown): TimeControlId | null {
+  return isTimeControl(value) ? value : null;
+}
+
+export type { GameView };

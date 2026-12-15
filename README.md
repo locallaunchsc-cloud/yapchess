@@ -1,3 +1,103 @@
-# New repo
+# YapChess
 
-This repo was created by a Cursor cloud agent.
+Random voice-chat chess. Mic on, a stranger across the board, and you talk while you play. No accounts and no elo — a 2000 can play a 400.
+
+The name, tagline, TikTok handle, and book link live in [`src/shared/brand.ts`](src/shared/brand.ts). Change them there and the UI, share card, and social tags follow.
+
+## Run it
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. The API and the board are one app: Vite on 5173 proxies Socket.IO to the server on 8787.
+
+Production is one process:
+
+```bash
+npm run build
+npm start
+```
+
+That serves the built client and the game server on `PORT` (default 8787). Health check: `GET /health`.
+
+```bash
+docker compose up --build
+```
+
+## Checks
+
+```bash
+npm test          # rules, perft, matchmaking, reconnect
+npm run test:e2e  # Chromium and WebKit, two browsers, fake mics
+npm run test:load # dozens of bots queue, play, and skip
+npm run typecheck
+```
+
+The browser tests download Playwright once:
+
+```bash
+npx playwright install chromium webkit
+npx playwright install-deps webkit
+```
+
+WebKit needs the system libraries from `install-deps`, including GStreamer. Without an audio sink it can crash when a game starts.
+
+## What the server decides
+
+- Every move is checked. Illegal and out-of-turn moves are rejected and do not change the board.
+- The clock is the server's clock. A dropped player pauses it. Moves wait until both people are back.
+- Reconnect grace is 25 seconds (`RECONNECT_GRACE_MS`). Refreshing the tab resumes the same game, board, clock, and voice. If they don't return, the other player wins. If both stay gone, the game is abandoned.
+- Matchmaking is synchronous. Same time control first (1, 3, 5, or 10 minutes, all +0). After `FLEX_WAIT_MS` (8 seconds) a waiter can meet a different clock, and the game uses the shorter one.
+- Next resigns the game, blocks that opponent for the session, and queues again. More than 5 skips in a minute is refused and does not end the game.
+- Reports are written to the logs and block a rematch for the session. There is no public report inbox.
+
+## Voice
+
+Voice is peer-to-peer. The server only forwards signaling. Google STUN is on by default, which is enough for many laptops. Phones on carrier NAT usually need TURN.
+
+Set these on the host. Do not commit real credentials.
+
+```bash
+TURN_URLS=turn:your-turn-host:3478?transport=udp,turn:your-turn-host:3478?transport=tcp
+TURN_USERNAME=
+TURN_CREDENTIAL=
+```
+
+Without TURN the game still plays. The board shows Connecting, Live, Listen only, or Failed, and Retry voice does an ICE restart. A mic denial can fall back to listen-only.
+
+`PUBLIC_URL` should be the https origin players actually open, for example `https://yapchess.example.com`. Invite links and the Open Graph image use it. Browsers only expose the microphone on https (or localhost).
+
+TURN bandwidth is the cost that grows if the app gets popular. The chess server itself only sees moves and signaling.
+
+## Deploy
+
+Any host that runs a single long-lived Node process and supports WebSockets works. Serverless platforms that freeze the process will drop games.
+
+Fly.io: `fly launch --no-deploy` then `fly secrets set PUBLIC_URL=https://your-app.fly.dev TURN_URLS=... TURN_USERNAME=... TURN_CREDENTIAL=...` and `fly deploy`. `fly.toml` keeps a machine awake. Confirm `PORT` is what Fly injects (it is) and the health check path is `/health`.
+
+Render: the `render.yaml` blueprint uses the Dockerfile. Set `PUBLIC_URL` and the TURN variables in the dashboard. Use a plan that does not spin the service down while people are playing.
+
+Railway: point it at the Dockerfile, set the same variables, and give the service a public https domain.
+
+Then open `/health` and confirm `ok: true`. `turn: true` means TURN credentials were loaded.
+
+## Environment
+
+See [`.env.example`](.env.example).
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT` / `HOST` | Listen address. Hosts that inject `PORT` override the default. |
+| `PUBLIC_URL` | Absolute origin for invites and social previews. |
+| `RECONNECT_GRACE_MS` | How long a dropped player can rejoin the same game. |
+| `FLEX_WAIT_MS` | How long to wait for the same time control before matching any. |
+| `SKIP_LIMIT` / `SKIP_WINDOW_MS` | Next rate limit. |
+| `SESSION_IDLE_MS` | When to forget a disconnected lobby session. |
+| `MAX_PER_IP` | Socket cap per IP so one NAT can't fill the process. |
+| `STUN_URLS` | Public STUN. Defaults to Google. |
+| `TURN_URLS` / `TURN_USERNAME` / `TURN_CREDENTIAL` | Optional TURN. |
+| `ENABLE_TEST_HOOKS` | Leave off. Enables `/debug/invariants` and a test-only board position hook. |
+
+Logs are JSON lines on stdout: `ts`, `level`, `msg`, and the fields for that event.

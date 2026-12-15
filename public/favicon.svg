@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="YapChess">
+  <rect width="64" height="64" rx="14" fill="#0e0b12"/>
+  <rect x="8" y="8" width="22" height="22" rx="4" fill="#f3e6d0"/>
+  <rect x="34" y="8" width="22" height="22" rx="4" fill="#6b4c7a"/>
+  <rect x="8" y="34" width="22" height="22" rx="4" fill="#6b4c7a"/>
+  <rect x="34" y="34" width="22" height="22" rx="4" fill="#f3e6d0"/>
+  <path d="M18 44h6v-8h4l-7-10-7 10h4z" fill="#d6ff4a"/>
+  <circle cx="44" cy="20" r="5" fill="#ff4d8d"/>
+</svg>

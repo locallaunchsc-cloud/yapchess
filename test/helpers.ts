@@ -1,0 +1,82 @@
+import type { AppConfig } from '../src/server/config';
+import { loadConfig } from '../src/server/config';
+import { Lobby } from '../src/server/lobby';
+import { createLogger } from '../src/server/logger';
+import type { Handle, Scheduler } from '../src/server/scheduler';
+
+type Job = { at: number; fn: () => void; dead: boolean };
+
+export function manualClock() {
+  let now = 1_000_000;
+  const jobs: Job[] = [];
+  const schedule: Scheduler = {
+    after(ms, fn) {
+      const job: Job = { at: now + ms, fn, dead: false };
+      jobs.push(job);
+      return { cancel: () => { job.dead = true; } };
+    },
+    every(ms, fn) {
+      const job: Job = { at: now + ms, fn: () => {}, dead: false };
+      job.fn = () => {
+        fn();
+        job.at = now + ms;
+        job.dead = false;
+      };
+      jobs.push(job);
+      return { cancel: () => { job.dead = true; } };
+    },
+  };
+  return {
+    now: () => now,
+    schedule,
+    advance(ms: number) {
+      const target = now + ms;
+      for (;;) {
+        const next = jobs
+          .filter((job) => !job.dead && job.at <= target)
+          .sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        now = next.at;
+        next.dead = true;
+        next.fn();
+      }
+      now = target;
+    },
+  };
+}
+
+export function createTestLobby(partial: Partial<AppConfig> = {}) {
+  const clock = manualClock();
+  const events: { id: string; event: string; payload: Record<string, unknown> }[] = [];
+  const config = loadConfig({
+    graceMs: 5_000,
+    flexWaitMs: 8_000,
+    skipLimit: 5,
+    skipWindowMs: 60_000,
+    idleMs: 120_000,
+    testHooks: true,
+    logLevel: 'error',
+    port: 0,
+    host: '127.0.0.1',
+    ...partial,
+  });
+  const lobby = new Lobby({
+    config,
+    now: clock.now,
+    random: () => 0,
+    schedule: clock.schedule,
+    log: createLogger('error'),
+    emit: (id, event, payload) => events.push({ id, event, payload: payload as Record<string, unknown> }),
+  });
+  return { lobby, clock, events, config };
+}
+
+export function eventsOf(
+  events: { id: string; event: string; payload: Record<string, unknown> }[],
+  id: string,
+  event: string,
+) {
+  return events.filter((entry) => entry.id === id && entry.event === event);
+}
+
+export type { Handle };

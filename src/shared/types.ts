@@ -1,0 +1,91 @@
+export type Color = 'w' | 'b';
+export type TimeControlId = '1' | '3' | '5' | '10';
+export type VoiceMode = 'voice' | 'listen';
+
+export type EndReason =
+  | 'checkmate'
+  | 'resignation'
+  | 'timeout'
+  | 'disconnect'
+  | 'skip'
+  | 'stalemate'
+  | 'threefold'
+  | 'fifty-move'
+  | 'insufficient'
+  | 'agreement'
+  | 'timeout-insufficient'
+  | 'abandoned';
+
+export type GameResult = {
+  winner: 'white' | 'black' | null;
+  reason: EndReason;
+};
+
+export type HistoryMove = {
+  san: string;
+  from: string;
+  to: string;
+  color: Color;
+  flags: string;
+};
+
+export type GameView = {
+  id: string;
+  mode: 'random' | 'invite';
+  timeControl: TimeControlId;
+  fen: string;
+  turn: Color;
+  yourColor: Color;
+  whiteName: string;
+  blackName: string;
+  whiteMs: number;
+  blackMs: number;
+  serverNow: number;
+  clockRunning: boolean;
+  initialMs: number;
+  inCheck: boolean;
+  lastMove: { from: string; to: string } | null;
+  history: HistoryMove[];
+  status: 'active' | 'finished';
+  result: GameResult | null;
+  drawOffer: 'white' | 'black' | null;
+  rematchWhite: boolean;
+  rematchBlack: boolean;
+  opponentConnected: boolean;
+  yourVoice: VoiceMode;
+  opponentVoice: VoiceMode;
+  opponentLeft: boolean;
+  pgn: string;
+};
+
+export type IceServer = {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+};
+
+export type LobbyStats = {
+  playersOnline: number;
+  gamesInProgress: number;
+  queue: number;
+};
+
+export type SessionInfo = {
+  playerId: string;
+  token: string;
+  nickname: string;
+  iceServers: IceServer[];
+  testHooks: boolean;
+  expired: boolean;
+  resumed: boolean;
+  flexWaitMs: number;
+  graceMs: number;
+  stats: LobbyStats;
+};
+
+export const EMOJIS = ['😂', '🔥', '👑', '💀', '👏', '🤝', '😱', '❤️'] as const;
+export type Emoji = (typeof EMOJIS)[number];
+
+export function isEmoji(value: unknown): value is Emoji {
+  return typeof value === 'string' && (EMOJIS as readonly string[]).includes(value);
+}

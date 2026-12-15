@@ -1,0 +1,644 @@
+import { useEffect, useRef, useState } from 'react';
+import { io, type Socket } from 'socket.io-client';
+import { randomNickname } from '../shared/names';
+import { soundFor } from '../shared/sounds';
+import { nextStreak } from '../shared/streak';
+import { timeControlBlurb } from '../shared/time';
+import type { GameView, LobbyStats, SessionInfo, TimeControlId, VoiceMode } from '../shared/types';
+import { friendlyMicError, micAvailable, unlockAudio, useSpeaking } from './audio';
+import { isPromotion, playMove, type Promotion } from './chess-ui';
+import { GameScreen } from './GameScreen';
+import { AgeGate, Explainer, MicPrompt } from './gates';
+import './global';
+import { InviteScreen, Lobby, QueueScreen } from './Lobby';
+import { copyText, downloadShareCard, siteHost } from './share';
+import { playSound, setSoundEnabled } from './sfx';
+import {
+  hasAck,
+  hasIntro,
+  joinCodeFromLocation,
+  loadIdentity,
+  loadPrefs,
+  loadSound,
+  loadStreak,
+  patchNickname,
+  saveAck,
+  saveIdentity,
+  saveIntro,
+  savePrefs,
+  saveSound,
+  saveStreak,
+} from './storage';
+import { VoiceSession, type SignalMessage, type VoicePhase } from './voice';
+
+type Phase = 'boot' | 'lobby' | 'mic' | 'queue' | 'invite' | 'game';
+type Action = { type: 'queue' } | { type: 'invite' } | { type: 'join'; code: string };
+type Premove = { from: string; to: string; promotion?: string };
+type Optimistic = { fen: string; from: string; to: string };
+type Floater = { id: string; emoji: string; yours: boolean };
+
+const EMPTY_STATS: LobbyStats = { playersOnline: 0, gamesInProgress: 0, queue: 0 };
+
+export function App() {
+  const initialPrefs = useRef(loadPrefs()).current;
+  const [phase, setPhase] = useState<Phase>('boot');
+  const [showAge, setShowAge] = useState(() => !hasAck());
+  const [showIntro, setShowIntro] = useState(() => !hasIntro());
+  const [stats, setStats] = useState<LobbyStats>(EMPTY_STATS);
+  const [nickname, setNickname] = useState('');
+  const [streak, setStreak] = useState(() => loadStreak());
+  const [timeControl, setTimeControl] = useState<TimeControlId>(initialPrefs.timeControl);
+  const [voiceMode, setVoiceMode] = useState<VoiceMode>(initialPrefs.voice);
+  const [soundOn, setSoundOn] = useState(() => loadSound());
+  const [game, setGame] = useState<GameView | null>(null);
+  const [optimistic, setOptimistic] = useState<Optimistic | null>(null);
+  const [premove, setPremove] = useState<Premove | null>(null);
+  const [pendingPromo, setPendingPromo] = useState<(Premove & { premove: boolean }) | null>(null);
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [waitKind, setWaitKind] = useState<'queue' | 'join'>('queue');
+  const [flexMs, setFlexMs] = useState(8_000);
+  const [micError, setMicError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [graceUntil, setGraceUntil] = useState<number | null>(null);
+  const [linkDown, setLinkDown] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [opponentMuted, setOpponentMuted] = useState(false);
+  const [voicePhase, setVoicePhase] = useState<VoicePhase>('connecting');
+  const [needsTap, setNeedsTap] = useState(false);
+  const [remoteBump, setRemoteBump] = useState(0);
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [reactions, setReactions] = useState<Floater[]>([]);
+  const [copied, setCopied] = useState(false);
+  const [sessionReady, setSessionReady] = useState(false);
+
+  const socketRef = useRef<Socket | null>(null);
+  const sessionRef = useRef<SessionInfo | null>(null);
+  const gameRef = useRef<GameView | null>(null);
+  const voiceRef = useRef<VoiceSession | null>(null);
+  const signalQueueRef = useRef<SignalMessage[]>([]);
+  const premoveRef = useRef<Premove | null>(null);
+  const overrideRef = useRef<string | null>(null);
+  const pendingRef = useRef<Action | null>(null);
+  const prefsRef = useRef({ timeControl: initialPrefs.timeControl, voice: initialPrefs.voice });
+  const mutedRef = useRef(false);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement>(null);
+  const streakKey = useRef<string | null>(null);
+  const joinOnce = useRef(false);
+  const beginRef = useRef<(action: Action) => void>(() => {});
+  const startVoiceRef = useRef<(game: GameView) => void>(() => {});
+
+  const speakingYou = useSpeaking(localStream, 0);
+  const speakingOpp = useSpeaking(remoteStream, remoteBump);
+  const joinCode = useRef(joinCodeFromLocation()).current;
+
+  useEffect(() => {
+    setSoundEnabled(loadSound());
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 3400);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  useEffect(() => {
+    const audio = remoteAudioRef.current;
+    const voice = voiceRef.current;
+    if (!audio || !voice || phase !== 'game') return;
+    const stream = voice.remoteStream;
+    if (audio.srcObject !== stream) audio.srcObject = stream;
+    setRemoteStream(stream);
+    // WebKit crashes if play() runs on a MediaStream that has no tracks yet.
+    if (stream.getAudioTracks().length === 0) return;
+    void audio.play().then(() => setNeedsTap(false)).catch(() => setNeedsTap(true));
+  }, [phase, remoteBump, game?.id]);
+
+  function adopt(next: GameView) {
+    gameRef.current = next;
+    setGame(next);
+    setPhase('game');
+    overrideRef.current = null;
+    setOptimistic(null);
+    if (next.result) applyStreak(next);
+  }
+
+  function applyStreak(next: GameView) {
+    if (!next.result || next.result.reason === 'abandoned') return;
+    const key = `${next.id}:${next.result.reason}`;
+    if (streakKey.current === key) return;
+    streakKey.current = key;
+    const won =
+      (next.result.winner === 'white' && next.yourColor === 'w') ||
+      (next.result.winner === 'black' && next.yourColor === 'b');
+    const outcome = next.result.winner == null ? 'draw' : won ? 'win' : 'loss';
+    const value = nextStreak(loadStreak(), outcome);
+    saveStreak(value);
+    setStreak(value);
+  }
+
+  function startVoice(next: GameView) {
+    const queued = signalQueueRef.current.splice(0);
+    voiceRef.current?.close();
+    const ice = sessionRef.current?.iceServers ?? [{ urls: 'stun:stun.l.google.com:19302' }];
+    const local = next.yourVoice === 'voice' ? localStreamRef.current : null;
+    if (local) {
+      for (const track of local.getAudioTracks()) track.enabled = !mutedRef.current;
+    }
+    const voice = new VoiceSession({
+      polite: next.yourColor === 'b',
+      iceServers: ice,
+      localStream: local,
+      send: (message) => socketRef.current?.emit('signal', message),
+      onPhase: (nextPhase) => setVoicePhase(nextPhase),
+      onRemote: () => setRemoteBump((value) => value + 1),
+    });
+    voiceRef.current = voice;
+    if (sessionRef.current?.testHooks) window.__voicePc = voice.pc;
+    for (const message of queued) void voice.handleSignal(message);
+    void voice.start();
+    setVoicePhase('connecting');
+    setRemoteStream(voice.remoteStream);
+  }
+  startVoiceRef.current = startVoice;
+
+  function releasePremove(next: GameView) {
+    const pending = premoveRef.current;
+    if (!pending || next.result || next.turn !== next.yourColor) return;
+    premoveRef.current = null;
+    setPremove(null);
+    const played = playMove(next.fen, pending.from, pending.to, pending.promotion);
+    if (!played) {
+      setToast('Premove cancelled.');
+      return;
+    }
+    overrideRef.current = played.fen;
+    setOptimistic({ fen: played.fen, from: pending.from, to: pending.to });
+    socketRef.current?.emit('move', {
+      from: pending.from,
+      to: pending.to,
+      promotion: pending.promotion,
+    });
+  }
+
+  function sendAction(action: Action) {
+    const socket = socketRef.current;
+    if (!socket?.connected) {
+      setToast('Still connecting…');
+      return;
+    }
+    const prefs = prefsRef.current;
+    if (action.type === 'queue') {
+      setWaitKind('queue');
+      socket.emit('queue', { timeControl: prefs.timeControl, voice: prefs.voice });
+    } else if (action.type === 'invite') {
+      socket.emit('invite_create', { timeControl: prefs.timeControl, voice: prefs.voice });
+    } else {
+      setWaitKind('join');
+      setPhase('queue');
+      socket.emit('invite_join', { code: action.code, voice: prefs.voice });
+    }
+    pendingRef.current = null;
+  }
+
+  function begin(action: Action) {
+    pendingRef.current = action;
+    if (prefsRef.current.voice === 'listen' || localStreamRef.current) {
+      sendAction(action);
+      return;
+    }
+    const mic = micAvailable();
+    setMicError(mic.ok ? null : (mic.reason ?? 'Mic unavailable'));
+    setPhase('mic');
+  }
+  beginRef.current = begin;
+
+  useEffect(() => {
+    const socket = io({ transports: ['websocket', 'polling'] });
+    socketRef.current = socket;
+
+    const hello = () => {
+      const saved = loadIdentity();
+      socket.emit('hello', saved ?? { nickname: randomNickname() });
+    };
+    socket.on('connect', () => {
+      setLinkDown(false);
+      hello();
+    });
+    socket.on('disconnect', () => setLinkDown(true));
+    socket.on('connect_error', () => setToast('Can’t reach the server. Retrying…'));
+
+    socket.on('session', (info: SessionInfo) => {
+      sessionRef.current = info;
+      saveIdentity({ playerId: info.playerId, token: info.token, nickname: info.nickname });
+      setNickname(info.nickname);
+      setStats(info.stats);
+      setFlexMs(info.flexWaitMs);
+      setSessionReady(true);
+      if (info.testHooks) {
+        window.__yap = { setFen: (fen: string) => socket.emit('test_set_fen', { fen }) };
+      }
+      if (info.expired) setToast('That session ended. Fresh start.');
+      if (!info.resumed) setPhase((current) => (current === 'boot' ? 'lobby' : current));
+      else window.setTimeout(() => setPhase((current) => (current === 'boot' ? 'lobby' : current)), 600);
+    });
+
+    socket.on('stats', (next: LobbyStats) => setStats(next));
+    socket.on('queued', (payload: { flexWaitMs?: number }) => {
+      if (typeof payload.flexWaitMs === 'number') setFlexMs(payload.flexWaitMs);
+      setInviteCode(null);
+      setPhase('queue');
+    });
+    socket.on('queue_left', () => setPhase((current) => (current === 'queue' ? 'lobby' : current)));
+    socket.on('invite', (payload: { code?: string }) => {
+      setInviteCode(payload.code ?? null);
+      setPhase('invite');
+    });
+    socket.on('invite_cancelled', () => {
+      setInviteCode(null);
+      setPhase('lobby');
+    });
+    socket.on('matched', (payload: { game: GameView; freshVoice?: boolean }) => {
+      premoveRef.current = null;
+      setPremove(null);
+      setPendingPromo(null);
+      setGraceUntil(null);
+      setReactions([]);
+      setOpponentMuted(false);
+      adopt(payload.game);
+      if (payload.freshVoice !== false) startVoiceRef.current(payload.game);
+      playSound('start');
+    });
+    socket.on('state', (payload: { game: GameView }) => {
+      const hadVoice = Boolean(voiceRef.current);
+      adopt(payload.game);
+      if (!hadVoice) startVoiceRef.current(payload.game);
+    });
+    socket.on('moved', (payload: { game: GameView; san: string; flags: string }) => {
+      adopt(payload.game);
+      playSound(soundFor(payload));
+      releasePremove(payload.game);
+    });
+    socket.on('move_rejected', (payload: { reason?: string }) => {
+      overrideRef.current = null;
+      setOptimistic(null);
+      premoveRef.current = null;
+      setPremove(null);
+      setToast(moveReason(payload.reason));
+    });
+    socket.on('clock', (payload: { whiteMs: number; blackMs: number; serverNow: number; clockRunning: boolean; turn: 'w' | 'b' }) => {
+      setGame((current) => {
+        if (!current) return current;
+        const next = { ...current, ...payload };
+        gameRef.current = next;
+        return next;
+      });
+    });
+    socket.on('game_over', (payload: { game: GameView }) => {
+      premoveRef.current = null;
+      setPremove(null);
+      setPendingPromo(null);
+      setGraceUntil(null);
+      adopt(payload.game);
+      playSound('end');
+    });
+    socket.on('opponent_disconnected', (payload: { graceMs?: number }) => {
+      const grace = typeof payload.graceMs === 'number' ? payload.graceMs : 25_000;
+      setGraceUntil(Date.now() + grace);
+      setToast('They blipped. Holding the board.');
+    });
+    socket.on('opponent_reconnected', () => {
+      setGraceUntil(null);
+      setToast('They’re back.');
+    });
+    socket.on('voice_restart', () => {
+      const current = gameRef.current;
+      if (current) startVoiceRef.current(current);
+    });
+    socket.on('peer_voice', (payload: { muted?: boolean; mode?: VoiceMode }) => {
+      setOpponentMuted(payload.muted === true);
+      if (payload.mode === 'listen' || payload.mode === 'voice') {
+        setGame((current) => (current ? { ...current, opponentVoice: payload.mode as VoiceMode } : current));
+      }
+    });
+    socket.on('reaction', (payload: { emoji?: string; yours?: boolean }) => {
+      if (!payload.emoji) return;
+      const id = crypto.randomUUID();
+      const item = { id, emoji: payload.emoji, yours: payload.yours === true };
+      setReactions((list) => [...list.slice(-5), item]);
+      window.setTimeout(() => setReactions((list) => list.filter((entry) => entry.id !== id)), 1300);
+    });
+    socket.on('signal', (message: SignalMessage) => {
+      const voice = voiceRef.current;
+      if (voice) void voice.handleSignal(message);
+      else if (signalQueueRef.current.length < 40) signalQueueRef.current.push(message);
+    });
+    socket.on('nick', (payload: { nickname?: string }) => {
+      if (!payload.nickname) return;
+      setNickname(payload.nickname);
+      patchNickname(payload.nickname);
+    });
+    socket.on('report_ack', () => setToast('Reported. You won’t be matched with them again this session.'));
+    socket.on('blocked', () => setToast('Blocked for this session.'));
+    socket.on('replaced', () => setToast('This table is open in another tab.'));
+    socket.on('error', (payload: { code?: string; message?: string }) => {
+      setToast(payload?.message || 'Something went wrong.');
+      const back = payload?.code === 'invite_missing' || payload?.code === 'invite_self' || payload?.code === 'invite_busy' || payload?.code === 'bad_time';
+      if (back) setPhase((current) => (current === 'queue' || current === 'invite' || current === 'mic' ? 'lobby' : current));
+    });
+
+    return () => {
+      voiceRef.current?.close();
+      voiceRef.current = null;
+      socket.close();
+    };
+    // Socket listeners call the latest helpers through refs. The effect itself runs once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!sessionReady || showAge || showIntro || !joinCode || joinOnce.current) return;
+    joinOnce.current = true;
+    beginRef.current({ type: 'join', code: joinCode });
+  }, [sessionReady, showAge, showIntro, joinCode]);
+
+  async function enableMic() {
+    setMicError(null);
+    const mic = micAvailable();
+    if (!mic.ok) {
+      setMicError(mic.reason ?? 'Mic unavailable');
+      return;
+    }
+    try {
+      await unlockAudio();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false,
+      });
+      localStreamRef.current = stream;
+      setLocalStream(stream);
+      const action = pendingRef.current;
+      if (action) sendAction(action);
+    } catch (error) {
+      setMicError(friendlyMicError(error));
+    }
+  }
+
+  function playSilent() {
+    prefsRef.current.voice = 'listen';
+    setVoiceMode('listen');
+    savePrefs({ ...prefsRef.current });
+    const action = pendingRef.current ?? { type: 'queue' as const };
+    sendAction(action);
+  }
+
+  function requestMove(from: string, to: string) {
+    const current = gameRef.current;
+    if (!current || current.result || overrideRef.current) return;
+    const pre = current.turn !== current.yourColor;
+    if (isPromotion(current.fen, from, to, current.yourColor)) {
+      setPendingPromo({ from, to, premove: pre });
+      return;
+    }
+    commitMove(from, to, undefined, pre);
+  }
+
+  function commitMove(from: string, to: string, promotion: string | undefined, pre: boolean) {
+    const current = gameRef.current;
+    if (!current || current.result) return;
+    if (pre || current.turn !== current.yourColor) {
+      const next = { from, to, promotion };
+      premoveRef.current = next;
+      setPremove(next);
+      return;
+    }
+    const played = playMove(current.fen, from, to, promotion);
+    if (!played) {
+      setToast('That move is not legal.');
+      return;
+    }
+    overrideRef.current = played.fen;
+    setOptimistic({ fen: played.fen, from, to });
+    socketRef.current?.emit('move', { from, to, promotion });
+  }
+
+  function promote(piece: Promotion) {
+    const pending = pendingPromo;
+    setPendingPromo(null);
+    if (!pending) return;
+    commitMove(pending.from, pending.to, piece, pending.premove);
+  }
+
+  async function copyPgn() {
+    if (!game) return;
+    const ok = await copyText(game.pgn);
+    setCopied(ok);
+    setToast(ok ? 'PGN copied.' : 'Could not copy the PGN.');
+    window.setTimeout(() => setCopied(false), 1500);
+  }
+
+  async function saveCard() {
+    if (!game?.result) return;
+    await downloadShareCard({
+      result: game.result,
+      whiteName: game.whiteName,
+      blackName: game.blackName,
+      fen: game.fen,
+      host: siteHost(),
+    });
+  }
+
+  const displayFen = optimistic?.fen ?? game?.fen ?? '';
+  const displayTurn = optimistic && game ? opposite(game.turn) : (game?.turn ?? 'w');
+  const lastMove = optimistic ? { from: optimistic.from, to: optimistic.to } : (game?.lastMove ?? null);
+
+  return (
+    <div className="app" onPointerDown={() => void unlockAudio()}>
+      {showAge ? (
+        <AgeGate
+          onAccept={() => {
+            saveAck();
+            setShowAge(false);
+          }}
+        />
+      ) : null}
+      {!showAge && showIntro ? (
+        <Explainer
+          onDone={() => {
+            saveIntro();
+            setShowIntro(false);
+          }}
+        />
+      ) : null}
+      {phase === 'boot' ? <Splash /> : null}
+      {phase === 'lobby' ? (
+        <Lobby
+          stats={stats}
+          nickname={nickname}
+          streak={streak}
+          timeControl={timeControl}
+          voice={voiceMode}
+          soundOn={soundOn}
+          onTime={(id) => {
+            prefsRef.current.timeControl = id;
+            setTimeControl(id);
+            savePrefs({ ...prefsRef.current });
+          }}
+          onVoice={(mode) => {
+            prefsRef.current.voice = mode;
+            setVoiceMode(mode);
+            savePrefs({ ...prefsRef.current });
+          }}
+          onNick={(value) => socketRef.current?.emit('set_nickname', { nickname: value })}
+          onSound={() => {
+            const next = !soundOn;
+            setSoundOn(next);
+            setSoundEnabled(next);
+            saveSound(next);
+          }}
+          onFind={() => begin({ type: 'queue' })}
+          onInvite={() => begin({ type: 'invite' })}
+        />
+      ) : null}
+      {phase === 'mic' ? <MicPrompt error={micError} onEnable={() => void enableMic()} onSilent={playSilent} /> : null}
+      {phase === 'queue' ? (
+        <QueueScreen
+          label={waitKind === 'join' ? 'Joining your friend…' : 'Finding a stranger…'}
+          detail={
+            waitKind === 'join'
+              ? 'Private table, same voice game.'
+              : `${timeControlBlurb(timeControl)} first. After ${Math.round(flexMs / 1000)}s we’ll take any clock, and the shorter one plays.`
+          }
+          onCancel={() => socketRef.current?.emit('leave_queue')}
+        />
+      ) : null}
+      {phase === 'invite' ? (
+        <InviteScreen
+          code={inviteCode}
+          onCopy={() => {
+            if (!inviteCode) return;
+            void copyText(`${window.location.origin}/?play=${inviteCode}`).then((ok) =>
+              setToast(ok ? 'Invite link copied.' : 'Could not copy the link.'),
+            );
+          }}
+          onCancel={() => socketRef.current?.emit('invite_cancel')}
+        />
+      ) : null}
+      {phase === 'game' && game ? (
+        <GameScreen
+          game={{ ...game, turn: displayTurn }}
+          fen={displayFen}
+          lastMove={lastMove}
+          premove={premove}
+          pendingPromo={pendingPromo}
+          streak={streak}
+          voiceLabel={voiceLabel(voicePhase, game)}
+          needsTap={needsTap}
+          muted={muted}
+          opponentMuted={opponentMuted}
+          speakingYou={speakingYou}
+          speakingOpp={speakingOpp}
+          graceUntil={graceUntil}
+          linkDown={linkDown}
+          reactions={reactions}
+          soundOn={soundOn}
+          copied={copied}
+          remoteAudioRef={remoteAudioRef}
+          onMove={requestMove}
+          onPromote={promote}
+          onCancelPromo={() => setPendingPromo(null)}
+          onClearPremove={() => {
+            premoveRef.current = null;
+            setPremove(null);
+          }}
+          onMute={() => {
+            const next = !mutedRef.current;
+            mutedRef.current = next;
+            setMuted(next);
+            voiceRef.current?.setMuted(next);
+            socketRef.current?.emit('voice_state', { muted: next });
+          }}
+          onNext={() => socketRef.current?.emit('next')}
+          onResign={() => socketRef.current?.emit('resign')}
+          onDraw={() => socketRef.current?.emit('offer_draw')}
+          onAcceptDraw={() => socketRef.current?.emit('respond_draw', { accept: true })}
+          onDeclineDraw={() => socketRef.current?.emit('respond_draw', { accept: false })}
+          onRematch={() => socketRef.current?.emit('rematch')}
+          onReaction={(emoji) => socketRef.current?.emit('reaction', { emoji })}
+          onRetryVoice={() => {
+            const current = gameRef.current;
+            if (!current) return;
+            if (voiceRef.current) void voiceRef.current.restart();
+            else startVoice(current);
+          }}
+          onTapAudio={() => void tapHear(remoteAudioRef.current, setNeedsTap)}
+          onCopyPgn={() => void copyPgn()}
+          onDownload={() => void saveCard()}
+          onSound={() => {
+            const next = !soundOn;
+            setSoundOn(next);
+            setSoundEnabled(next);
+            saveSound(next);
+          }}
+          onReport={() => socketRef.current?.emit('report', { note: '' })}
+          onBlock={() => socketRef.current?.emit('block')}
+        />
+      ) : null}
+      {toast ? (
+        <div className="toast" data-testid="toast" role="status">
+          {toast}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Splash() {
+  return (
+    <main className="center-screen">
+      <h1>
+        Yap<span>Chess</span>
+      </h1>
+      <p>Connecting…</p>
+    </main>
+  );
+}
+
+function opposite(color: 'w' | 'b'): 'w' | 'b' {
+  return color === 'w' ? 'b' : 'w';
+}
+
+function voiceLabel(phase: VoicePhase, game: GameView): string {
+  if (phase === 'failed') return 'Failed';
+  if (phase === 'live' && game.yourVoice === 'listen') return 'Listen only';
+  if (phase === 'live') return 'Live';
+  if (game.yourVoice === 'listen') return 'Listen only';
+  return 'Connecting';
+}
+
+function moveReason(reason: string | undefined): string {
+  if (reason === 'illegal') return 'That move is not legal.';
+  if (reason === 'out_of_turn') return 'Not your turn.';
+  if (reason === 'promotion_required') return 'Choose a piece.';
+  if (reason === 'opponent_disconnected') return 'They are reconnecting. Hold the move.';
+  if (reason === 'timeout') return 'The clock already ran out.';
+  if (reason === 'finished') return 'That game is over.';
+  return 'Move rejected.';
+}
+
+async function tapHear(audio: HTMLAudioElement | null, setNeedsTap: (value: boolean) => void) {
+  await unlockAudio();
+  if (!audio) return;
+  const stream = audio.srcObject;
+  if (!(stream instanceof MediaStream) || stream.getAudioTracks().length === 0) {
+    setNeedsTap(true);
+    return;
+  }
+  try {
+    await audio.play();
+    setNeedsTap(false);
+  } catch {
+    setNeedsTap(true);
+  }
+}
