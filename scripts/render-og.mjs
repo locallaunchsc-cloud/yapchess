@@ -1,5 +1,6 @@
 /**
- * Rebuild public/og.png.
+ * Rebuild public/og.png and public/og-v2.png.
+ * Link previews use /og-v2.png so a new image URL bypasses cached copies of /og.png.
  *
  * The previous file was a screenshot of a CSS grid whose rows were content-sized.
  * Piece art on the back ranks and pawn ranks stretched those rows, and the four
@@ -7,12 +8,13 @@
  * squares did not. This page paints eight explicit 45px rows and columns.
  */
 import { chromium } from '@playwright/test';
-import { writeFileSync } from 'node:fs';
+import { copyFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = resolve(root, 'public/og.png');
+const preview = resolve(root, 'public/og-v2.png');
 const htmlPath = '/tmp/yapchess-og.html';
 const font = (path) => `file://${resolve(root, path)}`;
 
@@ -200,5 +202,6 @@ const titleHitsBoard = await page.evaluate(() => {
 });
 if (titleHitsBoard) throw new Error('the wordmark runs into the board');
 await page.screenshot({ path: out, type: 'png' });
+copyFileSync(out, preview);
 await browser.close();
-console.log(JSON.stringify({ out, ...geometry, a1Color, h1Color }));
+console.log(JSON.stringify({ out, preview, ...geometry, a1Color, h1Color }));
