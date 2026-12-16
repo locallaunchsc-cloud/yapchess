@@ -16,7 +16,7 @@
   --coord-on-dark: #f0d9b5;
   --hl-last: rgba(246, 196, 48, 0.58);
   --hl-selected: rgba(226, 112, 28, 0.5);
-  --hl-pre: rgba(20, 150, 150, 0.42);
+  --hl-pre: rgba(232, 93, 76, 0.62);
   --hl-check: rgba(220, 42, 42, 0.62);
   --hl-dot: rgba(20, 16, 8, 0.45);
   --hl-ring: rgba(20, 16, 8, 0.62);
@@ -56,7 +56,7 @@ html[data-board='midnight'] {
   --coord-on-dark: #d5deea;
   --hl-last: rgba(255, 214, 80, 0.7);
   --hl-selected: rgba(255, 150, 60, 0.62);
-  --hl-pre: rgba(70, 220, 210, 0.5);
+  --hl-pre: rgba(255, 126, 108, 0.72);
   --hl-check: rgba(255, 96, 96, 0.72);
   --hl-dot: rgba(255, 255, 255, 0.78);
   --hl-ring: rgba(255, 255, 255, 0.85);
@@ -230,6 +230,68 @@ h2 { font-size: clamp(28px, 4vw, 40px); line-height: 1.05; }
   color: var(--ink);
 }
 
+.lifetime {
+  margin: 0 0 14px;
+  font-weight: 700;
+  color: var(--lime);
+}
+.friends-drawer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: end center;
+}
+.friends-backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: rgba(8, 6, 12, 0.62);
+}
+.friends-sheet {
+  position: relative;
+  width: min(460px, 100%);
+  max-height: min(86dvh, 720px);
+  overflow: auto;
+  margin: 12px;
+  padding: 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 10px;
+}
+.friends-head, .friend-code, .friend-add, .friend-list li, .friend-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.friend-code strong { font-size: 20px; letter-spacing: 0.04em; }
+.friend-add input { flex: 1; }
+.friend-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.friend-list li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.friend-list small { display: block; color: var(--muted); }
+.friend-ask {
+  position: fixed;
+  z-index: 75;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  background: rgba(14, 11, 18, 0.96);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
 .preview { max-width: 280px; }
 .mini {
   display: grid;

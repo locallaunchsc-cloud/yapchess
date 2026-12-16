@@ -6,6 +6,7 @@ import type { Handle, Scheduler } from '../src/server/scheduler';
 import type { ClipAllowance } from '../src/server/clip-allowance';
 import type { CreatorBook } from '../src/server/creators';
 import type { TurnClient } from '../src/server/turn';
+import { MemoryRepo, type SocialRepo } from '../src/server/social';
 
 type Job = { at: number; fn: () => void; dead: boolean };
 
@@ -50,7 +51,7 @@ export function manualClock() {
 
 export function createTestLobby(
   partial: Partial<AppConfig> = {},
-  extra: { turn?: TurnClient; creators?: CreatorBook; clips?: ClipAllowance } = {},
+  extra: { turn?: TurnClient; creators?: CreatorBook; clips?: ClipAllowance; social?: SocialRepo } = {},
 ) {
   const clock = manualClock();
   const events: { id: string; event: string; payload: Record<string, unknown> }[] = [];
@@ -95,6 +96,7 @@ export function createTestLobby(
     turn: extra.turn,
     creators: extra.creators,
     clips: extra.clips,
+    social: extra.social ?? new MemoryRepo(),
   });
   return { lobby, clock, events, config, lines };
 }

@@ -6,7 +6,7 @@ import { TIME_CONTROLS } from '../shared/time';
 import type { LobbyStats, TimeControlId, VoiceMode } from '../shared/types';
 import type { BoardThemeId } from './board-theme';
 import type { PieceSetId } from './pieces';
-import { useT } from './i18n';
+import { useI18n, useT } from './i18n';
 import { MicBannerSlot } from './MicBanner';
 import { MiniBoard } from './MiniBoard';
 import { Settings } from './settings';
@@ -36,10 +36,14 @@ type Props = {
   onInvite: () => void;
   entitled: boolean;
   onPlus: () => void;
+  totals: { totalPlayers: number; totalGames: number };
+  onFriends: () => void;
 };
 
 export function Lobby(props: Props) {
   const tr = useT();
+  const { locale } = useI18n();
+  const counts = new Intl.NumberFormat(locale);
   const [draft, setDraft] = useState(props.nickname);
   const [focused, setFocused] = useState(false);
   useEffect(() => {
@@ -54,6 +58,12 @@ export function Lobby(props: Props) {
           Yap<span>Chess</span>
         </h1>
         <p className="lede">{tr('lobby.lede')}</p>
+        <p className="lifetime" data-testid="lifetime">
+          {tr('totals.line', {
+            players: counts.format(props.totals.totalPlayers),
+            games: counts.format(props.totals.totalGames),
+          })}
+        </p>
         <div className="stats">
           <div>
             <strong data-testid="online-count">{props.stats.playersOnline}</strong>
@@ -204,6 +214,9 @@ export function Lobby(props: Props) {
         </button>
         <button type="button" className="ghost xl" data-testid="invite-friend" onClick={props.onInvite}>
           {tr('lobby.invite')}
+        </button>
+        <button type="button" className="ghost xl" data-testid="open-friends" onClick={props.onFriends}>
+          {tr('friends.open')}
         </button>
         <div className="fine">
           <Settings

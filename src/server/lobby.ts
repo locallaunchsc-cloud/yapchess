@@ -26,6 +26,15 @@ import { normalizeCreatorCode } from '../shared/creator';
 import { DailyMetrics, FEATURES, type FeatureName } from './metrics';
 import type { Handle, Scheduler } from './scheduler';
 import { createTurnClient, meteredIceServers, type TurnClient } from './turn';
+import {
+  cleanProfileId,
+  FriendBook,
+  normalizeFriendCode,
+  openSocial,
+  SiteCounters,
+  type Profile,
+  type SocialRepo,
+} from './social';
 
 type Session = {
   id: string;
@@ -52,6 +61,17 @@ type Session = {
   enqueuedAt: number | null;
   disconnectedAt: number | null;
   wantsQueue: boolean;
+  profileId: string;
+  friendCode: string;
+};
+
+type Challenge = {
+  id: string;
+  fromSession: string;
+  toSession: string;
+  fromProfile: string;
+  toProfile: string;
+  timeControl: TimeControlId;
 };
 
 type Outbound = { id: string; event: string; payload: unknown };
@@ -69,6 +89,7 @@ export type LobbyDeps = {
   metrics?: DailyMetrics;
   creators?: CreatorBook;
   clips?: ClipAllowance;
+  social?: SocialRepo;
 };
 
 const TIME_IDS: TimeControlId[] = ['1', '3', '5', '10'];
@@ -84,6 +105,10 @@ export class Lobby {
   private readonly daily: DailyMetrics | undefined;
   private readonly creators: CreatorBook | undefined;
   private readonly clips: ClipAllowance;
+  private readonly counters: SiteCounters;
+  private readonly friends: FriendBook;
+  private readonly challenges = new Map<string, Challenge>();
+  private lastCounterFlush = 0;
   private readonly relays = new Map<string, Relay>();
   private readonly sessions = new Map<string, Session>();
   private readonly bySocket = new Map<string, string>();
@@ -116,6 +141,13 @@ export class Lobby {
     this.daily = deps.metrics;
     this.creators = deps.creators;
     this.clips = deps.clips ?? new ClipAllowance();
+    const social = deps.social ?? openSocial(deps.config.supabaseUrl, deps.config.supabaseServiceRoleKey);
+    this.counters = new SiteCounters(social);
+    this.friends = new FriendBook(social);
+    void this.counters.load().then(() => {
+      this.broadcastTotals();
+      this.flush();
+    });
   }
 
   start() {
@@ -140,7 +172,18 @@ export class Lobby {
     this.onTick();
     this.tryMatch();
     this.broadcastStats(false);
+    if (this.counters.due(this.now(), this.lastCounterFlush)) {
+      this.lastCounterFlush = this.now();
+      void this.counters.flush().then(() => {
+        this.broadcastTotals();
+        this.flush();
+      });
+    }
     this.flush();
+  }
+
+  flushCounters(): Promise<void> {
+    return this.counters.flush();
   }
 
   socketIdOf(playerId: string): string | null {
@@ -318,6 +361,15 @@ export class Lobby {
     } else if (session.inviteCode && this.invites.has(session.inviteCode)) {
       this.send(session.id, 'invite', { code: session.inviteCode });
     }
+
+    const profileId = cleanProfileId(body.profileId);
+    if (profileId) {
+      session.profileId = profileId;
+      const code = normalizeFriendCode(body.friendCode);
+      if (code) session.friendCode = code;
+      void this.attachProfile(session.id);
+    }
+    this.send(session.id, 'totals', this.counters.snapshot());
 
     const anon = session.anon;
     if (anon) this.daily?.visit(anon);
@@ -715,6 +767,7 @@ export class Lobby {
       this.pushState(game);
     }
     this.send(session.id, 'nick', { nickname: session.nickname });
+    if (session.profileId) void this.friends.rename(session.profileId, session.nickname).then(() => this.pushSocial(session.id));
     this.flush();
   }
 
@@ -873,6 +926,8 @@ export class Lobby {
       enqueuedAt: null,
       disconnectedAt: null,
       wantsQueue: false,
+      profileId: '',
+      friendCode: '',
     };
     this.sessions.set(session.id, session);
     return session;
@@ -1072,7 +1127,11 @@ export class Lobby {
     this.bind(white, game, 'w');
     this.bind(black, game, 'b');
     this.matches += 1;
+    this.counters.noteGame();
+    this.broadcastTotals();
     this.daily?.gameStarted();
+    void this.pushSocial(white.id).then(() => this.flush());
+    void this.pushSocial(black.id).then(() => this.flush());
     for (const ref of new Set([white.ref, black.ref])) {
       if (ref) this.creators?.game(ref);
     }
@@ -1364,6 +1423,229 @@ export class Lobby {
     const stats = this.stats();
     for (const session of this.sessions.values()) {
       if (session.connected) this.send(session.id, 'stats', stats);
+    }
+  }
+
+  async attachProfile(playerId: string): Promise<void> {
+    const session = this.sessions.get(playerId);
+    if (!session?.profileId) return;
+    const profile = await this.friends.touch(session.profileId, session.nickname, session.friendCode);
+    const current = this.sessions.get(playerId);
+    if (!profile || !current) return;
+    current.friendCode = profile.friendCode;
+    this.send(current.id, 'profile', { playerId: profile.playerId, friendCode: profile.friendCode, nickname: profile.nickname });
+    await this.pushSocial(current.id);
+    this.flush();
+  }
+
+  countVisit(playerId: string) {
+    const session = this.sessions.get(playerId);
+    if (!session?.profileId) return;
+    if (!this.counters.notePlayer(session.profileId)) return;
+    this.send(session.id, 'counted', {});
+    this.broadcastTotals();
+    this.flush();
+  }
+
+  async addFriend(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    if (!session?.profileId) {
+      this.friendError(playerId, 'friends.unavailable');
+      return;
+    }
+    const body = asRecord(payload);
+    const otherId = cleanProfileId(body.playerId);
+    const result = otherId
+      ? await this.friends.addById(session.profileId, otherId)
+      : await this.friends.addByCode(session.profileId, typeof body.code === 'string' ? body.code : '');
+    const live = this.sessions.get(playerId);
+    if (!live) return;
+    if (!result.ok) {
+      const key = result.reason === 'self' ? 'friends.self' : result.reason === 'missing' ? 'friends.missing' : 'friends.unavailable';
+      this.friendError(live.id, key);
+      return;
+    }
+    if (result.status === 'accepted') {
+      this.send(live.id, 'friend_toast', { key: 'friends.nowFriends', name: result.other.nickname });
+      this.emitToProfile(result.other.playerId, 'friend_toast', { key: 'friends.nowFriends', name: live.nickname });
+    } else {
+      this.send(live.id, 'friend_toast', { key: 'friends.sent', name: result.other.nickname });
+      this.emitToProfile(result.other.playerId, 'friend_request', { fromId: live.profileId, name: live.nickname });
+    }
+    await this.pushSocial(live.id);
+    await this.pushProfiles(result.other.playerId);
+    this.flush();
+  }
+
+  async respondFriend(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    if (!session?.profileId) return;
+    const body = asRecord(payload);
+    const otherId = cleanProfileId(body.playerId);
+    if (!otherId) return;
+    const result = await this.friends.respond(session.profileId, otherId, body.accept === true);
+    if (result === 'accepted') {
+      const other = await this.friends.view(session.profileId);
+      const name = other?.friends.find((friend) => friend.playerId === otherId)?.nickname ?? '';
+      this.emitToProfile(otherId, 'friend_toast', { key: 'friends.nowFriends', name: session.nickname });
+      this.send(session.id, 'friend_toast', { key: 'friends.nowFriends', name });
+    }
+    await this.pushSocial(session.id);
+    await this.pushProfiles(otherId);
+    this.flush();
+  }
+
+  async removeFriend(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    if (!session?.profileId) return;
+    const otherId = cleanProfileId(asRecord(payload).playerId);
+    if (!otherId) return;
+    const removed = await this.friends.remove(session.profileId, otherId);
+    if (removed) this.send(session.id, 'friend_toast', { key: 'friends.removed', name: '' });
+    await this.pushSocial(session.id);
+    await this.pushProfiles(otherId);
+    this.flush();
+  }
+
+  async challengeFriend(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    if (!session?.profileId) {
+      this.friendError(playerId, 'friends.unavailable');
+      return;
+    }
+    const body = asRecord(payload);
+    const otherId = cleanProfileId(body.playerId);
+    if (!otherId) return;
+    const view = await this.friends.view(session.profileId);
+    if (!view?.friends.some((friend) => friend.playerId === otherId)) {
+      this.friendError(session.id, 'friends.missing');
+      return;
+    }
+    const target = this.freeSession(otherId);
+    if (!target) {
+      this.friendError(session.id, 'friends.cantPlay');
+      return;
+    }
+    if (this.closedToNewGames(session.id)) return;
+    if (isTimeControl(body.timeControl)) session.prefs = { ...session.prefs, timeControl: body.timeControl };
+    if (body.voice === 'listen' || body.voice === 'voice') session.prefs = { ...session.prefs, voice: body.voice };
+    const challenge: Challenge = {
+      id: crypto.randomUUID(),
+      fromSession: session.id,
+      toSession: target.id,
+      fromProfile: session.profileId,
+      toProfile: otherId,
+      timeControl: session.prefs.timeControl,
+    };
+    this.challenges.set(challenge.id, challenge);
+    this.send(target.id, 'friend_challenge', { challengeId: challenge.id, fromId: session.profileId, name: session.nickname });
+    this.flush();
+  }
+
+  async acceptChallenge(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    const body = asRecord(payload);
+    const challengeId = typeof body.challengeId === 'string' ? body.challengeId : '';
+    const challenge = this.challenges.get(challengeId);
+    if (!session || !challenge || challenge.toSession !== session.id) return;
+    this.challenges.delete(challengeId);
+    const from = this.sessions.get(challenge.fromSession);
+    if (!from?.connected || !session.connected || this.inActiveGame(from) || this.inActiveGame(session)) {
+      this.friendError(session.id, 'friends.cantPlay');
+      this.emitToProfile(challenge.fromProfile, 'friend_toast', { key: 'friends.cantPlay', name: '' });
+      return;
+    }
+    if (this.closedToNewGames(session.id)) return;
+    if (body.voice === 'listen' || body.voice === 'voice') session.prefs = { ...session.prefs, voice: body.voice };
+    this.clearSeat(from);
+    this.clearSeat(session);
+    this.createGame(from.id, session.id, challenge.timeControl, 'invite');
+  }
+
+  declineChallenge(playerId: string, payload: unknown) {
+    const challengeId = typeof asRecord(payload).challengeId === 'string' ? String(asRecord(payload).challengeId) : '';
+    const challenge = this.challenges.get(challengeId);
+    if (!challenge || challenge.toSession !== playerId) return;
+    this.challenges.delete(challengeId);
+  }
+
+  private friendError(playerId: string, key: string) {
+    this.send(playerId, 'error', { code: 'friends', key, message: key });
+    this.flush();
+  }
+
+  private clearSeat(session: Session) {
+    this.removeFromQueue(session.id);
+    session.wantsQueue = false;
+    if (session.inviteCode) {
+      this.invites.delete(session.inviteCode);
+      session.inviteCode = null;
+    }
+  }
+
+  private freeSession(profileId: string): Session | null {
+    for (const session of this.sessions.values()) {
+      if (session.profileId === profileId && session.connected && session.socketId && !this.inActiveGame(session)) return session;
+    }
+    return null;
+  }
+
+  private emitToProfile(profileId: string, event: string, payload: unknown) {
+    for (const session of this.sessions.values()) {
+      if (session.profileId === profileId && session.connected) this.send(session.id, event, payload);
+    }
+  }
+
+  private async pushProfiles(profileId: string) {
+    for (const session of this.sessions.values()) {
+      if (session.profileId === profileId && session.connected) await this.pushSocial(session.id);
+    }
+  }
+
+  private async pushSocial(playerId: string) {
+    const session = this.sessions.get(playerId);
+    if (!session?.profileId) return;
+    const view = await this.friends.view(session.profileId);
+    if (!view) return;
+    const game = this.gameOf(playerId);
+    const opponentId = game?.opponentId(playerId);
+    const opponent = opponentId ? this.sessions.get(opponentId) : undefined;
+    const opponentProfile = opponent?.profileId ?? '';
+    this.send(session.id, 'social', {
+      friendCode: session.friendCode,
+      friends: view.friends.map((friend) => this.decorate(friend)),
+      incoming: view.incoming.map((friend) => ({ playerId: friend.playerId, nickname: friend.nickname, friendCode: friend.friendCode })),
+      opponentId: opponentProfile || null,
+      friendsWithOpponent: Boolean(opponentProfile && view.friends.some((friend) => friend.playerId === opponentProfile)),
+    });
+  }
+
+  private decorate(friend: Profile) {
+    const presence = this.presence(friend.playerId);
+    return {
+      playerId: friend.playerId,
+      nickname: friend.nickname,
+      friendCode: friend.friendCode,
+      online: presence.online,
+      busy: presence.busy,
+    };
+  }
+
+  private presence(profileId: string): { online: boolean; busy: boolean } {
+    let online = false;
+    let busy = false;
+    for (const session of this.sessions.values()) {
+      if (session.profileId !== profileId || !session.connected) continue;
+      online = true;
+      if (this.inActiveGame(session)) busy = true;
+    }
+    return { online, busy };
+  }
+
+  private broadcastTotals() {
+    const totals = this.counters.snapshot();
+    for (const session of this.sessions.values()) {
+      if (session.connected) this.send(session.id, 'totals', totals);
     }
   }
 

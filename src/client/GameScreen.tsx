@@ -74,6 +74,8 @@ type Props = {
   onFreeClip: () => void;
   entitled: boolean;
   onPlus: (reason: MessageKey) => void;
+  canAddFriend: boolean;
+  onAddFriend: () => void;
 };
 
 export function GameScreen(props: Props) {
@@ -170,6 +172,7 @@ export function GameScreen(props: Props) {
               pieceSet={props.pieceSet}
               coach={reviewView?.coach ?? null}
               onMove={props.onMove}
+              onCancelPremove={props.onClearPremove}
             />
           </div>
           {props.reactions.map((item) => (
@@ -268,6 +271,11 @@ export function GameScreen(props: Props) {
           <button type="button" className="ghost" data-testid="btn-draw" onClick={props.onDraw} disabled={finished || youOffered}>
             {youOffered ? tr('game.drawOffered') : tr('game.offerDraw')}
           </button>
+          {props.canAddFriend ? (
+            <button type="button" className="ghost" data-testid="add-friend" onClick={props.onAddFriend}>
+              {tr('game.addFriend')}
+            </button>
+          ) : null}
         </div>
         {props.needsTap ? (
           <button type="button" className="primary" data-testid="tap-audio" onClick={props.onTapAudio}>

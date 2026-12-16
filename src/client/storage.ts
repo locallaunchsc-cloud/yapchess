@@ -142,6 +142,56 @@ export function saveBadge(badge: Badge) {
   }
 }
 
+const PROFILE = 'yapchess-player';
+const COUNTED = 'yapchess-counted';
+const PROFILE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export type LocalProfile = { playerId: string; friendCode: string };
+
+export function loadLocalProfile(): LocalProfile {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PROFILE) ?? '') as Partial<LocalProfile>;
+    const playerId = typeof parsed.playerId === 'string' && PROFILE_UUID.test(parsed.playerId) ? parsed.playerId : crypto.randomUUID();
+    const friendCode = typeof parsed.friendCode === 'string' ? parsed.friendCode : '';
+    const next = { playerId, friendCode };
+    localStorage.setItem(PROFILE, JSON.stringify(next));
+    return next;
+  } catch {
+    const next = { playerId: crypto.randomUUID(), friendCode: '' };
+    try {
+      localStorage.setItem(PROFILE, JSON.stringify(next));
+    } catch {
+      /* private mode */
+    }
+    return next;
+  }
+}
+
+export function saveFriendCode(friendCode: string) {
+  try {
+    const current = loadLocalProfile();
+    localStorage.setItem(PROFILE, JSON.stringify({ ...current, friendCode }));
+  } catch {
+    /* private mode */
+  }
+}
+
+export function hasCountedVisit(): boolean {
+  try {
+    return localStorage.getItem(COUNTED) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveCountedVisit() {
+  try {
+    localStorage.setItem(COUNTED, '1');
+  } catch {
+    /* private mode */
+  }
+}
+
 export function joinCodeFromLocation(): string {
   const raw = new URLSearchParams(window.location.search).get('play') ?? '';
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);

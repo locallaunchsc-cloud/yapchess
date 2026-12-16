@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Color } from '../shared/types';
 import { arrowPoints, squareCenter, toggleArrow, toggleMark, type Arrow } from './arrows';
-import { kingSquare, legalTargets, readBoard, sideFen } from './chess-ui';
+import { kingSquare, legalTargets, readBoard } from './chess-ui';
+import { pseudoTargets, shouldCancelPremove } from '../shared/premove';
 import { Piece, type PieceSetId } from './pieces';
 
 type Props = {
@@ -18,6 +19,7 @@ type Props = {
   pieceSet?: PieceSetId;
   coach?: { from: string; to: string } | null;
   onMove: (from: string, to: string) => void;
+  onCancelPremove?: () => void;
 };
 
 export function Board({
@@ -33,6 +35,7 @@ export function Board({
   pieceSet = 'cburnett',
   coach = null,
   onMove,
+  onCancelPremove,
 }: Props) {
   const pieces = useMemo(() => readBoard(fen), [fen]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -42,6 +45,8 @@ export function Board({
   const [draft, setDraft] = useState<Arrow | null>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const onMoveRef = useRef(onMove);
+  const onCancelRef = useRef(onCancelPremove);
+  onCancelRef.current = onCancelPremove;
   const stopDrag = useRef<(() => void) | null>(null);
   const stopDraw = useRef<(() => void) | null>(null);
   onMoveRef.current = onMove;
@@ -61,11 +66,20 @@ export function Board({
   }, [fen, yourColor]);
 
   const ourTurn = turn === yourColor;
-  const targetFen = ourTurn ? fen : sideFen(fen, yourColor);
   const targets = useMemo(() => {
-    if (!selected || !targetFen) return [];
-    return legalTargets(targetFen, selected);
-  }, [selected, targetFen]);
+    if (!selected) return [];
+    return ourTurn ? legalTargets(fen, selected) : pseudoTargets(fen, selected, yourColor);
+  }, [selected, fen, ourTurn, yourColor]);
+
+  useEffect(() => {
+    if (!premove) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !shouldCancelPremove('escape', true)) return;
+      onCancelRef.current?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [premove]);
 
   const files = orientation === 'w' ? 'abcdefgh' : 'hgfedcba';
   const ranks = orientation === 'w' ? '87654321' : '12345678';
@@ -77,8 +91,12 @@ export function Board({
 
   function finish(from: string, to: string) {
     if (from === to) return;
-    if (ourTurn && !legalTargets(fen, from).includes(to)) return;
-    if (!ourTurn && targetFen && !legalTargets(targetFen, from).includes(to)) return;
+    const allowed = ourTurn ? legalTargets(fen, from) : pseudoTargets(fen, from, yourColor);
+    if (!allowed.includes(to)) {
+      setSelected(null);
+      if (!ourTurn && shouldCancelPremove('illegal', Boolean(premove))) onCancelRef.current?.();
+      return;
+    }
     onMoveRef.current(from, to);
     setSelected(null);
   }
@@ -117,6 +135,10 @@ export function Board({
   function pointerDown(event: React.PointerEvent<HTMLButtonElement>, square: string) {
     if (event.button === 2) {
       event.preventDefault();
+      if (shouldCancelPremove('right', Boolean(premove))) {
+        onCancelRef.current?.();
+        return;
+      }
       beginAnnotate(square, event);
       return;
     }
@@ -130,6 +152,7 @@ export function Board({
     const mine = piece?.color === yourColor;
     if (!mine) {
       if (selected) finish(selected, square);
+      else if (!ourTurn && shouldCancelPremove('empty', Boolean(premove))) onCancelRef.current?.();
       return;
     }
     const origin = { x: event.clientX, y: event.clientY };

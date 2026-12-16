@@ -231,7 +231,7 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
   const shutdown = async () => {
     lobby.pauseMatching();
     io.emit('server_restarting', {});
-    await Promise.all([metrics.flush(), creators.flush(), clips.flush()]);
+    await Promise.all([metrics.flush(), creators.flush(), clips.flush(), lobby.flushCounters()]);
     await new Promise((resolve) => setTimeout(resolve, 200));
     await closeAll(httpServer, io, lobby);
   };
@@ -423,6 +423,28 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, config: AppConfig, b
     });
     socket.on('voice_state', (payload: unknown) => guard(() => lobby.setMuted(playerId as string, payload)));
     socket.on('signal', (payload: unknown) => guard(() => lobby.signal(playerId as string, payload)));
+    socket.on('count_visit', () => guard(() => lobby.countVisit(playerId as string)));
+    socket.on('friend_add', (payload: unknown) => {
+      if (!playerId) return;
+      void lobby.addFriend(playerId, payload);
+    });
+    socket.on('friend_respond', (payload: unknown) => {
+      if (!playerId) return;
+      void lobby.respondFriend(playerId, payload);
+    });
+    socket.on('friend_remove', (payload: unknown) => {
+      if (!playerId) return;
+      void lobby.removeFriend(playerId, payload);
+    });
+    socket.on('friend_challenge', (payload: unknown) => {
+      if (!playerId) return;
+      void lobby.challengeFriend(playerId, payload);
+    });
+    socket.on('friend_accept', (payload: unknown) => {
+      if (!playerId) return;
+      void lobby.acceptChallenge(playerId, payload);
+    });
+    socket.on('friend_decline', (payload: unknown) => guard(() => lobby.declineChallenge(playerId as string, payload)));
     socket.on('test_set_fen', (payload: unknown) =>
       guard(() => {
         const fen = asRecord(payload).fen;

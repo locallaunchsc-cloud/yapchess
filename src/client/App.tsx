@@ -16,6 +16,8 @@ import { chooseIce, shouldRestartVoice } from './ice';
 import { loadBoardTheme, saveBoardTheme, type BoardThemeId } from './board-theme';
 import { loadPieceSet, savePieceSet, type PieceSetId } from './pieces';
 import { isPromotion, playMove, type Promotion } from './chess-ui';
+import { premovePromotion, releasePremove } from '../shared/premove';
+import { FriendsDrawer, type FriendRow } from './Friends';
 import { GameScreen } from './GameScreen';
 import { useT } from './i18n';
 import { MicUiProvider } from './MicBanner';
@@ -30,16 +32,20 @@ import { playSound, setSoundEnabled } from './sfx';
 import {
   anonId,
   hasAck,
+  hasCountedVisit,
   hasIntro,
   loadBadge,
   joinCodeFromLocation,
   loadIdentity,
+  loadLocalProfile,
   loadPrefs,
   loadSkill,
   loadSound,
   loadStreak,
   patchNickname,
   saveAck,
+  saveCountedVisit,
+  saveFriendCode,
   saveBadge,
   saveIdentity,
   saveIntro,
@@ -117,6 +123,17 @@ export function App() {
   const [upgrade, setUpgrade] = useState<MessageKey | null>(null);
   const [micBlock, setMicBlock] = useState<MicKind | null>(null);
   const [freeClipsLeft, setFreeClipsLeft] = useState<number | null>(() => Math.max(0, FREE_CLIPS - loadClipUsed(anonId())));
+  const localProfile = useRef(loadLocalProfile());
+  const [friendCode, setFriendCode] = useState(localProfile.current.friendCode);
+  const [friendsOpen, setFriendsOpen] = useState(false);
+  const [friendRows, setFriendRows] = useState<FriendRow[]>([]);
+  const [incoming, setIncoming] = useState<FriendRow[]>([]);
+  const [opponentProfile, setOpponentProfile] = useState<string | null>(null);
+  const [friendsWithOpponent, setFriendsWithOpponent] = useState(false);
+  const [totals, setTotals] = useState({ totalPlayers: 0, totalGames: 0 });
+  const [friendAsk, setFriendAsk] = useState<
+    { kind: 'request'; fromId: string; name: string } | { kind: 'challenge'; challengeId: string; name: string } | null
+  >(null);
 
   const socketRef = useRef<Socket | null>(null);
   const sessionRef = useRef<SessionInfo | null>(null);
@@ -189,7 +206,11 @@ export function App() {
     setPhase('game');
     overrideRef.current = null;
     setOptimistic(null);
-    if (next.result) applyStreak(next);
+    if (next.result) {
+      premoveRef.current = null;
+      setPremove(null);
+      applyStreak(next);
+    }
   }
 
   function applyStreak(next: GameView) {
@@ -232,26 +253,25 @@ export function App() {
   }
   startVoiceRef.current = startVoice;
 
-  function releasePremove(next: GameView) {
+  function releaseQueuedPremove(next: GameView) {
     const pending = premoveRef.current;
     if (!pending || next.result || next.turn !== next.yourColor) return;
     premoveRef.current = null;
     setPremove(null);
-    const played = playMove(next.fen, pending.from, pending.to, pending.promotion);
-    if (!played) {
-      setToast(t('toast.premoveCancel'));
-      return;
-    }
+    const legal = releasePremove(next.fen, pending);
+    if (!legal) return;
+    const played = playMove(next.fen, legal.from, legal.to, legal.promotion);
+    if (!played) return;
     overrideRef.current = played.fen;
-    setOptimistic({ fen: played.fen, from: pending.from, to: pending.to });
+    setOptimistic({ fen: played.fen, from: legal.from, to: legal.to });
     emitMoveRef.current({
       id: crypto.randomUUID(),
-      from: pending.from,
-      to: pending.to,
-      ...(pending.promotion ? { promotion: pending.promotion } : {}),
+      from: legal.from,
+      to: legal.to,
+      ...(legal.promotion ? { promotion: legal.promotion } : {}),
     });
   }
-  releasePremoveRef.current = releasePremove;
+  releasePremoveRef.current = releaseQueuedPremove;
 
   function requestSync() {
     const current = gameRef.current;
@@ -379,6 +399,8 @@ export function App() {
         ...(saved ?? { nickname: randomNickname() }),
         badge: badgeRef.current,
         clipsUsed: anon ? loadClipUsed(anon) : 0,
+        profileId: localProfile.current.playerId,
+        ...(localProfile.current.friendCode ? { friendCode: localProfile.current.friendCode } : {}),
         ...(anon ? { anon } : {}),
         ...(ref ? { ref } : {}),
       });
@@ -417,9 +439,51 @@ export function App() {
         if (!info.resumed) setPhase((current) => (current === 'boot' ? 'lobby' : current));
         else window.setTimeout(() => setPhase((current) => (current === 'boot' ? 'lobby' : current)), 600);
       }
+      if (!hasCountedVisit()) socket.emit('count_visit');
     });
 
     socket.on('stats', (next: LobbyStats) => setStats(next));
+    socket.on('totals', (payload: { totalPlayers?: number; totalGames?: number }) => {
+      setTotals({
+        totalPlayers: typeof payload?.totalPlayers === 'number' ? payload.totalPlayers : 0,
+        totalGames: typeof payload?.totalGames === 'number' ? payload.totalGames : 0,
+      });
+    });
+    socket.on('counted', () => saveCountedVisit());
+    socket.on('profile', (payload: { friendCode?: string }) => {
+      if (!payload?.friendCode) return;
+      localProfile.current = { ...localProfile.current, friendCode: payload.friendCode };
+      saveFriendCode(payload.friendCode);
+      setFriendCode(payload.friendCode);
+    });
+    socket.on('social', (payload: {
+      friendCode?: string;
+      friends?: FriendRow[];
+      incoming?: FriendRow[];
+      opponentId?: string | null;
+      friendsWithOpponent?: boolean;
+    }) => {
+      if (payload?.friendCode) {
+        localProfile.current = { ...localProfile.current, friendCode: payload.friendCode };
+        saveFriendCode(payload.friendCode);
+        setFriendCode(payload.friendCode);
+      }
+      setFriendRows(Array.isArray(payload?.friends) ? payload.friends : []);
+      setIncoming(Array.isArray(payload?.incoming) ? payload.incoming : []);
+      setOpponentProfile(payload?.opponentId ?? null);
+      setFriendsWithOpponent(payload?.friendsWithOpponent === true);
+    });
+    socket.on('friend_toast', (payload: { key?: string; name?: string }) => {
+      if (payload?.key && hasMessageKey(payload.key)) setToast(t(payload.key, { name: payload.name ?? '' }));
+    });
+    socket.on('friend_request', (payload: { fromId?: string; name?: string }) => {
+      if (!payload?.fromId) return;
+      setFriendAsk({ kind: 'request', fromId: payload.fromId, name: payload.name || 'Friend' });
+    });
+    socket.on('friend_challenge', (payload: { challengeId?: string; name?: string }) => {
+      if (!payload?.challengeId) return;
+      setFriendAsk({ kind: 'challenge', challengeId: payload.challengeId, name: payload.name || 'Friend' });
+    });
     socket.on('queued', (payload: { flexWaitMs?: number; skill?: SkillSeek | null }) => {
       if (typeof payload.flexWaitMs === 'number') setFlexMs(payload.flexWaitMs);
       setInviteCode(null);
@@ -713,7 +777,10 @@ export function App() {
     const current = gameRef.current;
     if (!current || current.result || overrideRef.current) return;
     const pre = current.turn !== current.yourColor;
-    if (isPromotion(current.fen, from, to, current.yourColor)) {
+    const promoting = pre
+      ? premovePromotion(current.fen, from, to, current.yourColor)
+      : isPromotion(current.fen, from, to, current.yourColor);
+    if (promoting) {
       setPendingPromo({ from, to, premove: pre });
       return;
     }
@@ -868,6 +935,8 @@ export function App() {
           }}
           entitled={plus.entitled}
           onPlus={() => setUpgrade('plus.openTitle')}
+          totals={totals}
+          onFriends={() => setFriendsOpen(true)}
         />
       ) : null}
       {phase === 'queue' ? (
@@ -936,10 +1005,19 @@ export function App() {
           remoteAudioRef={remoteAudioRef}
           onMove={requestMove}
           onPromote={promote}
-          onCancelPromo={() => setPendingPromo(null)}
+          onCancelPromo={() => {
+            const pending = pendingPromo;
+            setPendingPromo(null);
+            if (pending?.premove) commitMove(pending.from, pending.to, 'q', true);
+          }}
           onClearPremove={() => {
             premoveRef.current = null;
             setPremove(null);
+          }}
+          canAddFriend={Boolean(opponentProfile) && !friendsWithOpponent}
+          onAddFriend={() => {
+            if (!opponentProfile) return;
+            socketRef.current?.emit('friend_add', { playerId: opponentProfile });
           }}
           onMute={() => {
             const next = !mutedRef.current;
@@ -949,11 +1027,19 @@ export function App() {
             socketRef.current?.emit('voice_state', { muted: next });
           }}
           onNext={() => socketRef.current?.emit('next')}
-          onResign={() => socketRef.current?.emit('resign')}
+          onResign={() => {
+            premoveRef.current = null;
+            setPremove(null);
+            socketRef.current?.emit('resign');
+          }}
           onDraw={() => socketRef.current?.emit('offer_draw')}
           onAcceptDraw={() => socketRef.current?.emit('respond_draw', { accept: true })}
           onDeclineDraw={() => socketRef.current?.emit('respond_draw', { accept: false })}
-          onRematch={() => socketRef.current?.emit('rematch')}
+          onRematch={() => {
+            premoveRef.current = null;
+            setPremove(null);
+            socketRef.current?.emit('rematch');
+          }}
           onReaction={(emoji) => socketRef.current?.emit('reaction', { emoji })}
           onRetryVoice={() => {
             const current = gameRef.current;
@@ -1005,6 +1091,63 @@ export function App() {
         <Suspense fallback={null}>
           <PlusOffer reason={upgrade} status={plus} onClose={() => setUpgrade(null)} />
         </Suspense>
+      ) : null}
+      {friendsOpen && phase === 'lobby' ? (
+        <FriendsDrawer
+          nickname={nickname}
+          friendCode={friendCode}
+          friends={friendRows}
+          incoming={incoming}
+          onClose={() => setFriendsOpen(false)}
+          onNick={(value) => socketRef.current?.emit('set_nickname', { nickname: value, badge: badgeRef.current })}
+          onCopy={() => {
+            if (!friendCode) return;
+            void copyText(friendCode).then((ok) => setToast(ok ? t('friends.copied') : t('invite.copyFail')));
+          }}
+          onAdd={(code) => socketRef.current?.emit('friend_add', { code })}
+          onAccept={(playerId) => socketRef.current?.emit('friend_respond', { playerId, accept: true })}
+          onDecline={(playerId) => socketRef.current?.emit('friend_respond', { playerId, accept: false })}
+          onRemove={(playerId) => socketRef.current?.emit('friend_remove', { playerId })}
+          onPlay={(playerId) => {
+            const voice = voiceForMatch(prefsRef.current.voice, micIsLive(localStreamRef.current, mutedRef.current));
+            socketRef.current?.emit('friend_challenge', { playerId, timeControl: prefsRef.current.timeControl, voice });
+            setFriendsOpen(false);
+          }}
+        />
+      ) : null}
+      {friendAsk ? (
+        <div className="friend-ask" data-testid="friend-ask" role="status">
+          <p>{tr(friendAsk.kind === 'request' ? 'friends.request' : 'friends.challenge', { name: friendAsk.name })}</p>
+          <span className="friend-actions">
+            <button
+              type="button"
+              className="primary"
+              data-testid="friend-accept"
+              onClick={() => {
+                if (friendAsk.kind === 'request') {
+                  socketRef.current?.emit('friend_respond', { playerId: friendAsk.fromId, accept: true });
+                } else {
+                  const voice = voiceForMatch(prefsRef.current.voice, micIsLive(localStreamRef.current, mutedRef.current));
+                  socketRef.current?.emit('friend_accept', { challengeId: friendAsk.challengeId, voice });
+                }
+                setFriendAsk(null);
+              }}
+            >
+              {tr('friends.accept')}
+            </button>
+            <button
+              type="button"
+              data-testid="friend-decline"
+              onClick={() => {
+                if (friendAsk.kind === 'request') socketRef.current?.emit('friend_respond', { playerId: friendAsk.fromId, accept: false });
+                else socketRef.current?.emit('friend_decline', { challengeId: friendAsk.challengeId });
+                setFriendAsk(null);
+              }}
+            >
+              {tr('friends.decline')}
+            </button>
+          </span>
+        </div>
       ) : null}
       {toast ? (
         <div className="toast" data-testid="toast" role="status">

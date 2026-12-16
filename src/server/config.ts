@@ -32,6 +32,8 @@ export type AppConfig = {
   logLevel: LogLevel;
   clientDir: string;
   nodeEnv: string;
+  supabaseUrl: string;
+  supabaseServiceRoleKey: string;
 };
 
 function num(name: string, fallback: number): number {
@@ -99,6 +101,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     logLevel,
     clientDir: process.env.CLIENT_DIR || 'dist/client',
     nodeEnv: process.env.NODE_ENV || 'development',
+    supabaseUrl: (process.env.SUPABASE_URL || '').trim(),
+    supabaseServiceRoleKey: (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim(),
   };
   const config = { ...base, ...overrides };
   config.meteredDomain = normalizeMeteredDomain(config.meteredDomain);
