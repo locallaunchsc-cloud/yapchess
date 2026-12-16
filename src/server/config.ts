@@ -23,6 +23,12 @@ export type AppConfig = {
   statsToken: string;
   /** Share of gross subscription revenue for a creator code. 0.5 means 50%. */
   creatorCommissionRate: number;
+  stripeSecretKey: string;
+  stripePublishableKey: string;
+  stripePriceId: string;
+  stripeWebhookSecret: string;
+  /** Test servers only. Production leaves this unset so YapChess+ stays gated. */
+  plusOpen: boolean;
   logLevel: LogLevel;
   clientDir: string;
   nodeEnv: string;
@@ -85,6 +91,11 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     testHooks: process.env.ENABLE_TEST_HOOKS === '1' || process.env.ENABLE_TEST_HOOKS === 'true',
     statsToken: (process.env.STATS_TOKEN || '').trim(),
     creatorCommissionRate: parseCreatorCommissionRate(process.env.CREATOR_COMMISSION_RATE, CREATOR_COMMISSION_RATE),
+    stripeSecretKey: (process.env.STRIPE_SECRET_KEY || '').trim(),
+    stripePublishableKey: (process.env.STRIPE_PUBLISHABLE_KEY || '').trim(),
+    stripePriceId: (process.env.STRIPE_PRICE_ID || '').trim(),
+    stripeWebhookSecret: (process.env.STRIPE_WEBHOOK_SECRET || '').trim(),
+    plusOpen: process.env.PLUS_OPEN === '1' || process.env.PLUS_OPEN === 'true',
     logLevel,
     clientDir: process.env.CLIENT_DIR || 'dist/client',
     nodeEnv: process.env.NODE_ENV || 'development',

@@ -18,7 +18,7 @@ describe('skill windows', () => {
     expect(skillCompatible(mid, close)).toBe(true);
     expect(skillCompatible(mid, high)).toBe(false);
     expect(skillCompatible(mid, narrow)).toBe(false);
-    expect(hasPlus('skill')).toBe(true);
-    expect(hasPlus('rooms')).toBe(true);
+    expect(hasPlus('skill', true)).toBe(true);
+    expect(hasPlus('rooms', false)).toBe(false);
   });
 });

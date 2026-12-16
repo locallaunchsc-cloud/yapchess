@@ -66,6 +66,8 @@ type Props = {
   onBlock: () => void;
   onClips: (on: boolean) => void;
   onFeature: (feature: 'clips' | 'review') => void;
+  entitled: boolean;
+  onPlus: (reason: string) => void;
 };
 
 export function GameScreen(props: Props) {
@@ -87,10 +89,9 @@ export function GameScreen(props: Props) {
   } as const;
   const finished = game.status === 'finished' || Boolean(game.result);
   const review = useReview(game.id, game.history);
-  const entitled = hasPlus('clips');
+  const entitled = hasPlus('clips', props.entitled);
   const [clipsOn, setClipsOn] = useState(game.yourClips);
   const [intro, setIntro] = useState(clipIntroFresh);
-  const [upgrade, setUpgrade] = useState(false);
   const [confirm, setConfirm] = useState<{ message: string; file: { blob: Blob; mime: string; ext: string } | null; actions: boolean } | null>(null);
   useEffect(() => {
     setClipsOn(game.yourClips);
@@ -122,7 +123,7 @@ export function GameScreen(props: Props) {
   async function onClipIt() {
     dismissIntro();
     if (!entitled) {
-      setUpgrade(true);
+      props.onPlus('Clips are part of YapChess+.');
       return;
     }
     if (!clips.capability.ok) {
@@ -254,13 +255,11 @@ export function GameScreen(props: Props) {
           clipsOn={clipsOn || game.yourClips}
           opponentOnly={game.opponentClips && !clipsOn && !game.yourClips}
           confirm={confirm}
-          upgrade={upgrade}
           onClip={() => void onClipIt()}
           onDismissIntro={dismissIntro}
           onDownload={() => void onDownload()}
           onShare={() => void onShare()}
           onCloseConfirm={() => setConfirm(null)}
-          onCloseUpgrade={() => setUpgrade(false)}
         />
         {review.view?.san ? (
           <p className="turn-label" data-testid="review-label" data-label={review.view.label ?? ''}>
@@ -386,20 +385,22 @@ export function GameScreen(props: Props) {
               <a data-testid="lichess-link" href={lichessAnalysisUrl(game.fen)} target="_blank" rel="noreferrer">
                 Analyze on Lichess
               </a>
-              {hasPlus('review') ? (
-                <button
-                  type="button"
-                  data-testid="btn-review"
-                  aria-pressed={review.open}
-                  onClick={() => {
-                    const next = !review.open;
-                    review.setOpen(next);
-                    if (next) props.onFeature('review');
-                  }}
-                >
-                  {review.open ? 'Close review' : 'Review'}
-                </button>
-              ) : null}
+              <button
+                type="button"
+                data-testid="btn-review"
+                aria-pressed={review.open}
+                onClick={() => {
+                  if (!hasPlus('review', props.entitled)) {
+                    props.onPlus('Review is part of YapChess+.');
+                    return;
+                  }
+                  const next = !review.open;
+                  review.setOpen(next);
+                  if (next) props.onFeature('review');
+                }}
+              >
+                {review.open ? 'Close review' : 'Review'}
+              </button>
               <button type="button" data-testid="download-share" onClick={props.onDownload}>
                 Save image
               </button>
@@ -430,9 +431,11 @@ export function GameScreen(props: Props) {
             theme={props.theme}
             pieceSet={props.pieceSet}
             soundOn={props.soundOn}
+            entitled={props.entitled}
             onTheme={props.onTheme}
             onPieceSet={props.onPieceSet}
             onSound={props.onSound}
+            onLocked={() => props.onPlus('Flair is part of YapChess+.')}
           />
           <button type="button" className="texty" data-testid="btn-report" onClick={props.onReport}>
             Report

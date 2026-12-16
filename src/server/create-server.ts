@@ -7,8 +7,12 @@ import { isTimeControl } from '../shared/time';
 import type { TimeControlId, VoiceMode } from '../shared/types';
 import { loadConfig, turnConfigured, turnMode, type AppConfig } from './config';
 import { Lobby } from './lobby';
+import { PlusBilling } from './billing';
 import { CreatorBook } from './creators';
 import { DailyMetrics, renderStatsLogin, renderStatsPage, sealMatches, statsSeal, tokenMatches } from './metrics';
+import { readPlusCookie } from './plus-cookie';
+import { mountPlusRoutes } from './plus-routes';
+import { liveStripeGateway, type StripeGateway } from './stripe-gateway';
 import { createLogger, type Logger } from './logger';
 import { systemScheduler } from './scheduler';
 
@@ -21,10 +25,11 @@ export type RunningServer = {
 
 export type StartOptions = Partial<AppConfig> & {
   listen?: boolean;
+  stripe?: StripeGateway;
 };
 
 export async function startServer(overrides: StartOptions = {}): Promise<RunningServer> {
-  const { listen = true, ...configOverrides } = overrides;
+  const { listen = true, stripe, ...configOverrides } = overrides;
   const config = loadConfig(configOverrides);
   const log = createLogger(config.logLevel);
   const app = express();
@@ -39,6 +44,7 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
 
   const metrics = new DailyMetrics(() => Date.now(), path.join(process.cwd(), 'data', 'stats.json'));
   const creators = new CreatorBook(() => Date.now(), path.join(process.cwd(), 'data', 'creators.json'));
+  const billing = createBilling(config, creators, stripe);
   let lobby!: Lobby;
   lobby = new Lobby({
     config,
@@ -52,6 +58,9 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
     },
     metrics,
     creators,
+  });
+  billing?.setListener((entitlementId, entitled) => {
+    for (const playerId of lobby.playerIdsForEntitlement(entitlementId)) lobby.setPlus(playerId, entitled);
   });
 
   app.use((req, res, next) => {
@@ -184,8 +193,9 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
     });
   }
 
+  mountPlusRoutes(app, { billing, config, log });
   mountClient(app, config, log);
-  bindSockets(io, lobby, log, config.maxPerIp);
+  bindSockets(io, lobby, log, config, billing);
   lobby.start();
 
   if (config.nodeEnv === 'production' && !config.publicUrl) {
@@ -248,12 +258,26 @@ function mountClient(app: express.Express, config: AppConfig, log: Logger) {
   });
 }
 
-function bindSockets(io: Server, lobby: Lobby, log: Logger, maxPerIp: number) {
+function createBilling(config: AppConfig, creators: CreatorBook, stripe: StripeGateway | undefined): PlusBilling | null {
+  if (!config.stripeSecretKey || !config.stripeWebhookSecret || !config.stripePriceId.startsWith('price_')) return null;
+  const gateway = stripe ?? liveStripeGateway(config.stripeSecretKey);
+  return new PlusBilling(
+    gateway,
+    config.stripePriceId,
+    config.stripeWebhookSecret,
+    config.stripeSecretKey,
+    config.creatorCommissionRate,
+    creators,
+    () => Date.now(),
+  );
+}
+
+function bindSockets(io: Server, lobby: Lobby, log: Logger, config: AppConfig, billing: PlusBilling | null) {
   const perIp = new Map<string, number>();
   io.use((socket, next) => {
     const ip = clientIp(socket.handshake.address, socket.handshake.headers['x-forwarded-for']);
     const count = perIp.get(ip) ?? 0;
-    if (count >= maxPerIp) {
+    if (count >= config.maxPerIp) {
       next(new Error('too many connections'));
       return;
     }
@@ -271,18 +295,21 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, maxPerIp: number) {
     log.info('connect', { socketId: socket.id });
 
     socket.on('hello', (payload: unknown) => {
-      try {
-        const result = lobby.hello(socket.id, payload);
-        playerId = result.session.id;
-        if (result.replacedSocketId) {
-          const previous = io.sockets.sockets.get(result.replacedSocketId);
-          previous?.emit('replaced', {});
-          previous?.disconnect(true);
+      void (async () => {
+        try {
+          const access = await plusAccess(socket.handshake.headers.cookie, config, billing);
+          const result = lobby.hello(socket.id, payload, access);
+          playerId = result.session.id;
+          if (result.replacedSocketId) {
+            const previous = io.sockets.sockets.get(result.replacedSocketId);
+            previous?.emit('replaced', {});
+            previous?.disconnect(true);
+          }
+        } catch (error) {
+          log.error('hello_failed', { error: errorText(error) });
+          socket.emit('error', { code: 'internal', message: 'Could not start a session.' });
         }
-      } catch (error) {
-        log.error('hello_failed', { error: errorText(error) });
-        socket.emit('error', { code: 'internal', message: 'Could not start a session.' });
-      }
+      })();
     });
 
     const guard = (fn: () => void) => {
@@ -339,6 +366,27 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, maxPerIp: number) {
       lobby.disconnect(socket.id);
     });
   });
+}
+
+async function plusAccess(
+  cookie: string | undefined,
+  config: AppConfig,
+  billing: PlusBilling | null,
+): Promise<{ plus: boolean; entitlementId: string | null }> {
+  if (config.plusOpen) return { plus: true, entitlementId: null };
+  if (!billing) return { plus: false, entitlementId: null };
+  const claim = readPlusCookie(cookie, billing.signingSecret);
+  if (!claim) return { plus: false, entitlementId: null };
+  try {
+    const status = await Promise.race([
+      billing.status(claim),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000)),
+    ]);
+    if (!status) return { plus: false, entitlementId: claim.entitlementId };
+    return { plus: status.entitled, entitlementId: claim.entitlementId };
+  } catch {
+    return { plus: false, entitlementId: claim.entitlementId };
+  }
 }
 
 function cookieValue(header: string | undefined, name: string): string {

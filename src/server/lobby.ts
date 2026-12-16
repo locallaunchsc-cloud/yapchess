@@ -38,6 +38,8 @@ type Session = {
   prefs: { timeControl: TimeControlId; voice: VoiceMode };
   skill: SkillSeek | null;
   clipsOn: boolean;
+  plus: boolean;
+  entitlementId: string | null;
   ref: string | null;
   gameId: string | null;
   color: Color | null;
@@ -229,7 +231,7 @@ export class Lobby {
     return problems;
   }
 
-  hello(socketId: string, payload: unknown) {
+  hello(socketId: string, payload: unknown, access: { plus?: boolean; entitlementId?: string | null } = {}) {
     const body = asRecord(payload);
     const wantId = typeof body.playerId === 'string' ? body.playerId : '';
     const token = typeof body.token === 'string' ? body.token : '';
@@ -244,16 +246,15 @@ export class Lobby {
       } else expired = true;
     }
     let replacedSocketId: string | null = null;
-    if (!session) {
-      session = this.makeSession(body.nickname);
-      if (hasPlus('flair')) session.badge = sanitizeBadge(body.badge, '');
-    } else {
-      session.nickname = sanitizeNickname(body.nickname, session.nickname);
-      if (hasPlus('flair')) session.badge = sanitizeBadge(body.badge, session.badge);
-      if (session.socketId && session.socketId !== socketId) {
-        replacedSocketId = session.socketId;
-        this.bySocket.delete(session.socketId);
-      }
+    if (!session) session = this.makeSession(body.nickname);
+    if (access.plus !== undefined) session.plus = access.plus;
+    if (access.entitlementId !== undefined) session.entitlementId = access.entitlementId;
+    session.nickname = sanitizeNickname(body.nickname, session.nickname);
+    if (hasPlus('flair', session.plus)) session.badge = sanitizeBadge(body.badge, session.badge);
+    else session.badge = '';
+    if (session.socketId && session.socketId !== socketId) {
+      replacedSocketId = session.socketId;
+      this.bySocket.delete(session.socketId);
     }
     session.socketId = socketId;
     session.connected = true;
@@ -356,8 +357,8 @@ export class Lobby {
       this.flush();
       return;
     }
-    if (skill && !hasPlus('skill')) {
-      this.send(session.id, 'error', { code: 'plus', message: 'Skill matching is not available.' });
+    if (skill && !hasPlus('skill', session.plus)) {
+      this.send(session.id, 'error', { code: 'plus', message: 'Skill matching is part of YapChess+.' });
       this.flush();
       return;
     }
@@ -405,8 +406,8 @@ export class Lobby {
   createInvite(playerId: string, payload: unknown = {}) {
     const session = this.sessions.get(playerId);
     if (!session) return;
-    if (!hasPlus('rooms')) {
-      this.send(session.id, 'error', { code: 'plus', message: 'Private rooms are not available.' });
+    if (!hasPlus('rooms', session.plus)) {
+      this.send(session.id, 'error', { code: 'plus', message: 'Private rooms are part of YapChess+.' });
       this.flush();
       return;
     }
@@ -476,8 +477,8 @@ export class Lobby {
       this.flush();
       return;
     }
-    if (!hasPlus('rooms')) {
-      this.send(session.id, 'error', { code: 'plus', message: 'Private rooms are not available.' });
+    if (!hasPlus('rooms', session.plus) || !hasPlus('rooms', host.plus)) {
+      this.send(session.id, 'error', { code: 'plus', message: 'Private rooms are part of YapChess+.' });
       this.flush();
       return;
     }
@@ -652,7 +653,8 @@ export class Lobby {
     const body = asRecord(payload);
     const raw = body.nickname ?? payload;
     session.nickname = sanitizeNickname(raw, session.nickname);
-    if (hasPlus('flair') && 'badge' in body) session.badge = sanitizeBadge(body.badge, session.badge);
+    if (hasPlus('flair', session.plus) && 'badge' in body) session.badge = sanitizeBadge(body.badge, session.badge);
+    else if ('badge' in body) session.badge = '';
     const game = this.gameOf(playerId);
     if (game) {
       game.setNickname(session.id, session.nickname, session.badge);
@@ -684,9 +686,13 @@ export class Lobby {
   }
 
   setClips(playerId: string, payload: unknown) {
-    if (!hasPlus('clips')) return;
     const session = this.sessions.get(playerId);
     if (!session) return;
+    if (!hasPlus('clips', session.plus)) {
+      this.send(session.id, 'error', { code: 'plus', message: 'Clips are part of YapChess+.' });
+      this.flush();
+      return;
+    }
     const on = asRecord(payload).on === true;
     session.clipsOn = on;
     const game = this.gameOf(playerId);
@@ -702,9 +708,46 @@ export class Lobby {
     const name = asRecord(payload).feature;
     if (typeof name !== 'string' || !(FEATURES as readonly string[]).includes(name)) return;
     const feature = name as FeatureName;
+    if (!hasPlus(feature, session.plus)) return;
     if (session.featuresUsed.has(feature)) return;
     session.featuresUsed.add(feature);
     this.daily?.use(feature);
+  }
+
+  grantPlus(playerId: string) {
+    const session = this.sessions.get(playerId);
+    if (session) session.plus = true;
+  }
+
+  setPlus(playerId: string, plus: boolean) {
+    const session = this.sessions.get(playerId);
+    if (!session || session.plus === plus) return;
+    session.plus = plus;
+    if (!plus) {
+      session.badge = '';
+      if (session.skill && session.enqueuedAt != null) {
+        session.skill = null;
+        this.removeFromQueue(session.id);
+        session.wantsQueue = false;
+        session.enqueuedAt = null;
+        this.send(session.id, 'queue_left', {});
+      }
+      const game = this.gameOf(playerId);
+      if (game) {
+        game.setNickname(session.id, session.nickname, '');
+        this.pushState(game);
+      }
+    }
+    this.send(session.id, 'plus', { entitled: plus });
+    this.flush();
+  }
+
+  playerIdsForEntitlement(entitlementId: string): string[] {
+    const ids: string[] = [];
+    for (const session of this.sessions.values()) {
+      if (session.entitlementId === entitlementId) ids.push(session.id);
+    }
+    return ids;
   }
 
   testSetFen(playerId: string, fen: string) {
@@ -736,6 +779,8 @@ export class Lobby {
       prefs: { timeControl: '5', voice: 'voice' },
       skill: null,
       clipsOn: false,
+      plus: false,
+      entitlementId: null,
       ref: null,
       gameId: null,
       color: null,
@@ -757,6 +802,7 @@ export class Lobby {
       testHooks: this.config.testHooks,
       expired,
       resumed,
+      plus: session.plus,
       flexWaitMs: this.config.flexWaitMs,
       graceMs: this.config.graceMs,
       stats: this.stats(),

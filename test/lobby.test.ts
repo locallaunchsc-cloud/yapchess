@@ -123,6 +123,8 @@ describe('matchmaking', () => {
     const { lobby, events } = createTestLobby();
     const host = lobby.hello('host', { nickname: 'Host' }).session;
     const friend = lobby.hello('friend', { nickname: 'Friend' }).session;
+    lobby.grantPlus(host.id);
+    lobby.grantPlus(friend.id);
     lobby.queue(host.id, '10', 'voice');
     lobby.createInvite(host.id);
     expect(lobby.stats().queue).toBe(0);
@@ -352,6 +354,8 @@ describe('matchmaking', () => {
     const rated = lobby.hello('rated', { nickname: 'Rated' }).session;
     const casual = lobby.hello('casual', { nickname: 'Casual' }).session;
     const other = lobby.hello('other', { nickname: 'Other' }).session;
+    lobby.grantPlus(rated.id);
+    lobby.grantPlus(other.id);
     lobby.queue(rated.id, '5', 'listen', { rating: 1500, min: 1400, max: 1600 });
     lobby.queue(casual.id, '5', 'listen');
     expect(lobby.inspect(rated.id)).toBeNull();
@@ -360,6 +364,7 @@ describe('matchmaking', () => {
     expect(lobby.inspect(rated.id)).toBeNull();
     expect(lobby.inspect(other.id)).toBeNull();
     const close = lobby.hello('close', { nickname: 'Close' }).session;
+    lobby.grantPlus(close.id);
     lobby.queue(close.id, '5', 'listen', { rating: 1550, min: 1200, max: 1700 });
     expect(lobby.inspect(rated.id)?.whiteId).toBe(rated.id);
     expect(lobby.inspect(close.id)?.blackId).toBe(close.id);
@@ -373,6 +378,9 @@ describe('matchmaking', () => {
     const host = lobby.hello('host', { nickname: 'Host' }).session;
     const friend = lobby.hello('friend', { nickname: 'Friend' }).session;
     const next = lobby.hello('next', { nickname: 'Next' }).session;
+    lobby.grantPlus(host.id);
+    lobby.grantPlus(friend.id);
+    lobby.grantPlus(next.id);
     lobby.createInvite(host.id, { timeControl: '5', voice: 'listen' });
     const code = String(eventsOf(events, host.id, 'invite').at(-1)?.payload.code);
     lobby.joinInvite(friend.id, { code, voice: 'listen' });
@@ -397,6 +405,7 @@ describe('matchmaking', () => {
 
   it('sends a badge with a sanitized nickname', () => {
     const { lobby, events, white, black } = pair();
+    lobby.grantPlus(white.id);
     lobby.setNickname(white.id, { nickname: '  Ada<script> ', badge: '🔥' });
     lobby.setNickname(white.id, { nickname: 'Ada', badge: '<img>' });
     const view = eventsOf(events, black.id, 'state').at(-1)?.payload.game as { whiteName?: string; whiteBadge?: string };
@@ -408,6 +417,7 @@ describe('matchmaking', () => {
 
   it('tells both players when clips are on', () => {
     const { lobby, white, black, events } = pair();
+    lobby.grantPlus(white.id);
     lobby.setClips(white.id, { on: true });
     const yours = eventsOf(events, white.id, 'state').at(-1)?.payload.game as { yourClips?: boolean; opponentClips?: boolean };
     const theirs = eventsOf(events, black.id, 'state').at(-1)?.payload.game as { yourClips?: boolean; opponentClips?: boolean };
@@ -420,6 +430,18 @@ describe('matchmaking', () => {
     lobby.rematch(black.id);
     const again = eventsOf(events, white.id, 'matched').at(-1)?.payload.game as { yourClips?: boolean };
     expect(again.yourClips).toBe(true);
+  });
+
+  it('keeps skill, rooms, and clips behind YapChess+', () => {
+    const { lobby, events } = createTestLobby();
+    const host = lobby.hello('host', { nickname: 'Host' }).session;
+    lobby.queue(host.id, '5', 'listen', { rating: 1500, min: 1400, max: 1600 });
+    expect(eventsOf(events, host.id, 'error').some((entry) => entry.payload.code === 'plus')).toBe(true);
+    expect(lobby.stats().queue).toBe(0);
+    lobby.createInvite(host.id);
+    expect(eventsOf(events, host.id, 'invite')).toHaveLength(0);
+    lobby.setClips(host.id, { on: true });
+    expect(eventsOf(events, host.id, 'error').filter((entry) => entry.payload.code === 'plus').length).toBeGreaterThan(1);
   });
 
   it('issues a fresh session when the token is unknown', () => {

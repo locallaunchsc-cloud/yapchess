@@ -11,7 +11,7 @@
     "dev": "concurrently -k -n server,web -c magenta,cyan \"tsx watch --clear-screen=false src/server/index.ts\" \"vite --host 0.0.0.0\"",
     "build": "vite build && esbuild src/server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js --sourcemap",
     "start": "node dist/server.js",
-    "serve:e2e": "npm run build && ENABLE_TEST_HOOKS=1 RECONNECT_GRACE_MS=8000 PORT=4173 PUBLIC_URL=http://127.0.0.1:4173 NODE_ENV=production node dist/server.js",
+    "serve:e2e": "npm run build && ENABLE_TEST_HOOKS=1 PLUS_OPEN=1 RECONNECT_GRACE_MS=8000 PORT=4173 PUBLIC_URL=http://127.0.0.1:4173 NODE_ENV=production node dist/server.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
@@ -24,7 +24,8 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "socket.io": "^4.8.1",
-    "socket.io-client": "^4.8.1"
+    "socket.io-client": "^4.8.1",
+    "stripe": "^22.6.2"
   },
   "devDependencies": {
     "@fontsource/outfit": "^5.2.8",

@@ -5,13 +5,11 @@ type Props = {
   clipsOn: boolean;
   opponentOnly: boolean;
   confirm: { message: string; file: ClipFile | null; actions: boolean } | null;
-  upgrade: boolean;
   onClip: () => void;
   onDismissIntro: () => void;
   onDownload: () => void;
   onShare: () => void;
   onCloseConfirm: () => void;
-  onCloseUpgrade: () => void;
 };
 
 export function ClipDock(props: Props) {
@@ -74,18 +72,6 @@ export function ClipDock(props: Props) {
           <span className="clip-secs">30s</span>
         </button>
       </div>
-      {props.upgrade ? (
-        <div className="plus-prompt" data-testid="plus-prompt" role="dialog" aria-modal="true" aria-labelledby="plus-title">
-          <div className="plus-card">
-            <p className="kicker">YapChess+</p>
-            <h2 id="plus-title">Clips are part of Plus</h2>
-            <p>Clip it saves the last 30 seconds of the board and both voices. That feature sits behind YapChess+.</p>
-            <button type="button" className="primary" data-testid="plus-close" onClick={props.onCloseUpgrade}>
-              Not now
-            </button>
-          </div>
-        </div>
-      ) : null}
     </>
   );
 }

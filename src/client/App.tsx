@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import type { Badge } from '../shared/flair';
 import { randomNickname } from '../shared/names';
+import { PLUS_PRICE_LABEL, type PlusStatus } from '../shared/plus';
 import { parseSkill, type SkillSeek } from '../shared/skill';
 import { soundFor } from '../shared/sounds';
 import { nextStreak } from '../shared/streak';
@@ -13,6 +14,7 @@ import { loadBoardTheme, saveBoardTheme, type BoardThemeId } from './board-theme
 import { loadPieceSet, savePieceSet, type PieceSetId } from './pieces';
 import { isPromotion, playMove, type Promotion } from './chess-ui';
 import { GameScreen } from './GameScreen';
+import { PlusOffer } from './PlusOffer';
 import { AgeGate, Explainer, MicPrompt } from './gates';
 import './global';
 import { InviteScreen, Lobby, QueueScreen } from './Lobby';
@@ -49,6 +51,14 @@ type Optimistic = { fen: string; from: string; to: string };
 type Floater = { id: string; emoji: string; yours: boolean };
 
 const EMPTY_STATS: LobbyStats = { playersOnline: 0, gamesInProgress: 0, queue: 0 };
+const EMPTY_PLUS: PlusStatus = {
+  entitled: false,
+  checkout: false,
+  priceLabel: PLUS_PRICE_LABEL,
+  restoreCode: null,
+  cancelAtPeriodEnd: false,
+  currentPeriodEnd: null,
+};
 
 export function App() {
   useState(() => {
@@ -91,6 +101,8 @@ export function App() {
   const [reactions, setReactions] = useState<Floater[]>([]);
   const [copied, setCopied] = useState(false);
   const [sessionReady, setSessionReady] = useState(false);
+  const [plus, setPlus] = useState<PlusStatus>(EMPTY_PLUS);
+  const [upgrade, setUpgrade] = useState<string | null>(null);
 
   const socketRef = useRef<Socket | null>(null);
   const sessionRef = useRef<SessionInfo | null>(null);
@@ -102,6 +114,8 @@ export function App() {
   const pendingRef = useRef<Action | null>(null);
   const prefsRef = useRef({ timeControl: initialPrefs.timeControl, voice: initialPrefs.voice });
   const skillRef = useRef(skill);
+  const plusRef = useRef(plus);
+  plusRef.current = plus;
   const badgeRef = useRef(badge);
   const mutedRef = useRef(false);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -118,6 +132,19 @@ export function App() {
 
   useEffect(() => {
     setSoundEnabled(loadSound());
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('plus') === 'closed') {
+      setToast('Checkout closed. The free board is still here.');
+      params.delete('plus');
+      const next = params.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${next ? `?${next}` : ''}`);
+    }
+    void fetch('/api/plus', { credentials: 'same-origin' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: PlusStatus | null) => {
+        if (body) setPlus(body);
+      })
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -215,7 +242,7 @@ export function App() {
     const prefs = prefsRef.current;
     if (action.type === 'queue') {
       setWaitKind('queue');
-      const seek = skillRef.current.enabled ? parseSkill(skillRef.current) : null;
+      const seek = plusRef.current.entitled && skillRef.current.enabled ? parseSkill(skillRef.current) : null;
       socket.emit('queue', {
         timeControl: prefs.timeControl,
         voice: prefs.voice,
@@ -272,6 +299,7 @@ export function App() {
       setStats(info.stats);
       setFlexMs(info.flexWaitMs);
       setSessionReady(true);
+      if (typeof info.plus === 'boolean') setPlus((current) => ({ ...current, entitled: info.plus }));
       if (info.testHooks) {
         window.__yap = { setFen: (fen: string) => socket.emit('test_set_fen', { fen }) };
       }
@@ -384,7 +412,21 @@ export function App() {
     socket.on('report_ack', () => setToast('Reported. You won’t be matched with them again this session.'));
     socket.on('blocked', () => setToast('Blocked for this session.'));
     socket.on('replaced', () => setToast('This table is open in another tab.'));
+    socket.on('plus', (payload: { entitled?: boolean }) => {
+      setPlus((current) => ({ ...current, entitled: payload.entitled === true, restoreCode: payload.entitled ? current.restoreCode : null }));
+      void fetch('/api/plus', { credentials: 'same-origin' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body: PlusStatus | null) => {
+          if (body) setPlus(body);
+        })
+        .catch(() => undefined);
+    });
     socket.on('error', (payload: { code?: string; message?: string }) => {
+      if (payload?.code === 'plus') {
+        setUpgrade(payload.message || 'That is part of YapChess+.');
+        setPhase('lobby');
+        return;
+      }
       setToast(payload?.message || 'Something went wrong.');
       const back = payload?.code === 'invite_missing' || payload?.code === 'invite_self' || payload?.code === 'invite_busy' || payload?.code === 'bad_time';
       if (back) setPhase((current) => (current === 'queue' || current === 'invite' || current === 'mic' ? 'lobby' : current));
@@ -540,6 +582,10 @@ export function App() {
             savePieceSet(id);
           }}
           onBadge={(next) => {
+            if (!plus.entitled) {
+              setUpgrade('Flair is part of YapChess+.');
+              return;
+            }
             badgeRef.current = next;
             setBadge(next);
             saveBadge(next);
@@ -558,18 +604,30 @@ export function App() {
           }}
           skill={skill}
           onSkill={(next) => {
+            if (next.enabled && !plus.entitled) {
+              setUpgrade('Skill matching is part of YapChess+.');
+              return;
+            }
             skillRef.current = next;
             setSkill(next);
             saveSkill(next);
           }}
           onFind={() => {
-            if (skillRef.current.enabled && !parseSkill(skillRef.current)) {
+            if (plus.entitled && skillRef.current.enabled && !parseSkill(skillRef.current)) {
               setToast('Use a rating from 100 to 3500, and keep it inside min and max.');
               return;
             }
             begin({ type: 'queue' });
           }}
-          onInvite={() => begin({ type: 'invite' })}
+          onInvite={() => {
+            if (!plus.entitled) {
+              setUpgrade('Private rooms are part of YapChess+.');
+              return;
+            }
+            begin({ type: 'invite' });
+          }}
+          entitled={plus.entitled}
+          onPlus={() => setUpgrade('YapChess+')}
         />
       ) : null}
       {phase === 'mic' ? <MicPrompt error={micError} onEnable={() => void enableMic()} onSilent={playSilent} /> : null}
@@ -687,8 +745,11 @@ export function App() {
           onBlock={() => socketRef.current?.emit('block')}
           onClips={(on) => socketRef.current?.emit('clips', { on })}
           onFeature={(feature) => socketRef.current?.emit('feature_used', { feature })}
+          entitled={plus.entitled}
+          onPlus={(reason) => setUpgrade(reason)}
         />
       ) : null}
+      {upgrade ? <PlusOffer reason={upgrade} status={plus} onClose={() => setUpgrade(null)} /> : null}
       {toast ? (
         <div className="toast" data-testid="toast" role="status">
           {toast}

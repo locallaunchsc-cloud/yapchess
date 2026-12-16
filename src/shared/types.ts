@@ -84,6 +84,7 @@ export type SessionInfo = {
   testHooks: boolean;
   expired: boolean;
   resumed: boolean;
+  plus: boolean;
   flexWaitMs: number;
   graceMs: number;
   stats: LobbyStats;

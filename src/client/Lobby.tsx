@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BRAND } from '../shared/brand';
 import { BADGES, type Badge } from '../shared/flair';
-import { hasPlus } from '../shared/plus';
 import type { SkillSeek } from '../shared/skill';
 import { TIME_CONTROLS } from '../shared/time';
 import type { LobbyStats, TimeControlId, VoiceMode } from '../shared/types';
@@ -33,6 +32,8 @@ type Props = {
   onSkill: (skill: SkillSeek & { enabled: boolean }) => void;
   onFind: () => void;
   onInvite: () => void;
+  entitled: boolean;
+  onPlus: () => void;
 };
 
 export function Lobby(props: Props) {
@@ -78,22 +79,26 @@ export function Lobby(props: Props) {
             onChange={(event) => setDraft(event.target.value)}
           />
         </label>
-        {hasPlus('flair') ? (
-          <div className="badges" role="group" aria-label="Badge">
-            {BADGES.map((badge) => (
-              <button
-                key={badge || 'none'}
-                type="button"
-                className={props.badge === badge ? 'badge on' : 'badge'}
-                data-testid={`badge-${badge || 'none'}`}
-                aria-pressed={props.badge === badge}
-                onClick={() => props.onBadge(badge)}
-              >
-                {badge || 'None'}
-              </button>
-            ))}
-          </div>
-        ) : null}
+        <div className="badges" role="group" aria-label="Badge">
+          {BADGES.map((badge) => (
+            <button
+              key={badge || 'none'}
+              type="button"
+              className={props.badge === badge ? 'badge on' : 'badge'}
+              data-testid={`badge-${badge || 'none'}`}
+              aria-pressed={props.badge === badge}
+              onClick={() => {
+                if (!props.entitled && badge) {
+                  props.onPlus();
+                  return;
+                }
+                props.onBadge(badge);
+              }}
+            >
+              {badge || 'None'}
+            </button>
+          ))}
+        </div>
         <p className="streak" data-testid="streak">
           Win streak <strong>{props.streak}</strong>
         </p>
@@ -113,14 +118,19 @@ export function Lobby(props: Props) {
           ))}
         </div>
         <p className="hint">Same clock first. If the wait stretches, you may get a shorter one.</p>
-        {hasPlus('skill') ? (
-          <div className="skill" data-testid="skill-panel">
+        <div className="skill" data-testid="skill-panel">
             <button
               type="button"
               className={props.skill.enabled ? 'choice on' : 'choice'}
               data-testid="skill-toggle"
               aria-pressed={props.skill.enabled}
-              onClick={() => props.onSkill({ ...props.skill, enabled: !props.skill.enabled })}
+              onClick={() => {
+                if (!props.entitled) {
+                  props.onPlus();
+                  return;
+                }
+                props.onSkill({ ...props.skill, enabled: !props.skill.enabled });
+              }}
             >
               <strong>{props.skill.enabled ? 'Skill matching on' : 'Skill matching off'}</strong>
               <span>{props.skill.enabled ? 'only people in both ranges' : 'random, no rating'}</span>
@@ -163,7 +173,6 @@ export function Lobby(props: Props) {
               <p className="hint">You only meet someone else who opted in, and only if each rating sits in the other's range.</p>
             ) : null}
           </div>
-        ) : null}
         <div className="choices voice" role="group" aria-label="Voice">
           <button
             type="button"
@@ -197,10 +206,15 @@ export function Lobby(props: Props) {
             theme={props.theme}
             pieceSet={props.pieceSet}
             soundOn={props.soundOn}
+            entitled={props.entitled}
             onTheme={props.onTheme}
             onPieceSet={props.onPieceSet}
             onSound={props.onSound}
+            onLocked={props.onPlus}
           />
+          <button type="button" className="texty" data-testid="plus-open" onClick={props.onPlus}>
+            {props.entitled ? 'YapChess+' : 'Get YapChess+'}
+          </button>
           <a href={BRAND.handleUrl} target="_blank" rel="noreferrer" data-testid="tiktok-link">
             {BRAND.handle}
           </a>
