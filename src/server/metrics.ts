@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { CreatorRow } from './creators';
 
 export const FEATURES = ['skill', 'rooms', 'clips', 'review'] as const;
 export type FeatureName = (typeof FEATURES)[number];
@@ -43,6 +44,19 @@ export function tokenMatches(provided: string, expected: string): boolean {
   if (!expected || !provided) return false;
   const left = crypto.createHash('sha256').update(provided).digest();
   const right = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(left, right);
+}
+
+/** HttpOnly cookie value. It is not the token. */
+export function statsSeal(token: string): string {
+  return crypto.createHmac('sha256', token).update('yapchess-stats-v1').digest('base64url');
+}
+
+export function sealMatches(provided: string, token: string): boolean {
+  if (!provided || !token) return false;
+  const left = Buffer.from(provided);
+  const right = Buffer.from(statsSeal(token));
+  if (left.length !== right.length) return false;
   return crypto.timingSafeEqual(left, right);
 }
 
@@ -236,7 +250,18 @@ function pct(rate: number | null): string {
   return `${Math.round(rate * 100)}%`;
 }
 
-export function renderStatsPage(stats: StatsSnapshot, error = ''): string {
+export function renderStatsPage(
+  stats: StatsSnapshot,
+  opts: { error?: string; notice?: string; creators?: CreatorRow[]; publicUrl?: string } = {},
+): string {
+  const error = opts.error ?? '';
+  const notice = opts.notice ?? '';
+  const origin = (opts.publicUrl ?? '').replace(/\/$/, '');
+  const creators = opts.creators ?? [];
+  const creatorRows = creators.map((row) => {
+    const link = `${origin}/?ref=${encodeURIComponent(row.code)}`;
+    return `<tr><td>${esc(row.code)}</td><td>${esc(row.label)}</td><td>${row.visits}</td><td>${row.players}</td><td>${row.games}</td><td>${row.checkouts}</td><td><a href="${esc(link)}">${esc(link)}</a></td></tr>`;
+  });
   const rows = [...stats.history].reverse().map((day) => {
     const avg = day.finished > 0 ? `${Math.round(day.lengthMs / day.finished / 1000)}s` : '—';
     return `<tr><td>${day.date}</td><td>${day.started}</td><td>${day.finished}</td><td>${day.unique}</td><td>${day.returned}</td><td>${avg}</td><td>${day.features.skill}/${day.features.rooms}/${day.features.clips}/${day.features.review}</td></tr>`;
@@ -257,10 +282,16 @@ export function renderStatsPage(stats: StatsSnapshot, error = ''): string {
   th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid rgba(246,241,234,.12); }
   p { color: #b7abbf; }
   .err { color: #ff4d8d; }
+  .ok { color: #d6ff4a; }
+  form.inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 12px 0 20px; }
+  form.inline input { font: inherit; padding: 10px; border-radius: 12px; border: 1px solid rgba(246,241,234,.2); background: #120e18; color: inherit; }
+  form.inline button, a.csv { font: inherit; padding: 10px 14px; border: 0; border-radius: 999px; background: #d6ff4a; color: #14100c; font-weight: 700; text-decoration: none; }
+  a { color: #d6ff4a; }
 </style></head><body><main>
 <h1>Yap<span>Chess</span> stats</h1>
 <p>${stats.today} UTC. No names, no ratings, no raw ids. Counts reset when this server gets a new disk.</p>
-${error ? `<p class="err">${error}</p>` : ''}
+${error ? `<p class="err">${esc(error)}</p>` : ''}
+${notice ? `<p class="ok">${esc(notice)}</p>` : ''}
 <div class="grid">
   <div class="card"><strong>${stats.gamesStarted}</strong><span>games started</span></div>
   <div class="card"><strong>${stats.gamesFinished}</strong><span>games finished</span></div>
@@ -274,7 +305,21 @@ ${error ? `<p class="err">${error}</p>` : ''}
 </div>
 <table><thead><tr><th>Day</th><th>Started</th><th>Finished</th><th>Players</th><th>Returned</th><th>Avg</th><th>Skill/rooms/clips/review</th></tr></thead>
 <tbody>${rows.join('') || '<tr><td colspan="7">No earlier days on this server yet.</td></tr>'}</tbody></table>
+<h2>Creator codes</h2>
+<p>Share <code>/?ref=CODE</code>. The browser stores it for Stripe Checkout metadata. Checkouts stay at zero until payments exist.</p>
+<form class="inline" method="post" action="/stats/codes" autocomplete="off">
+  <label>Code <input name="code" required minlength="3" maxlength="16" pattern="[A-Za-z0-9]+" placeholder="QUEEN"></label>
+  <label>Name <input name="label" maxlength="40" placeholder="Creator name"></label>
+  <button type="submit">Create code</button>
+  <a class="csv" href="/stats/creators.csv">Download CSV</a>
+</form>
+<table><thead><tr><th>Code</th><th>Name</th><th>Visits</th><th>Players</th><th>Games</th><th>Checkouts</th><th>Link</th></tr></thead>
+<tbody>${creatorRows.join('') || '<tr><td colspan="7">No creator codes yet.</td></tr>'}</tbody></table>
 </main></body></html>`;
+}
+
+function esc(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch);
 }
 
 export function renderStatsLogin(message = ''): string {

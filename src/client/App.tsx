@@ -16,6 +16,7 @@ import { GameScreen } from './GameScreen';
 import { AgeGate, Explainer, MicPrompt } from './gates';
 import './global';
 import { InviteScreen, Lobby, QueueScreen } from './Lobby';
+import { captureCreatorRef, loadCreatorRef } from './creator';
 import { copyText, downloadShareCard, siteHost } from './share';
 import { playSound, setSoundEnabled } from './sfx';
 import {
@@ -50,6 +51,10 @@ type Floater = { id: string; emoji: string; yours: boolean };
 const EMPTY_STATS: LobbyStats = { playersOnline: 0, gamesInProgress: 0, queue: 0 };
 
 export function App() {
+  useState(() => {
+    captureCreatorRef();
+    return 0;
+  });
   const initialPrefs = useRef(loadPrefs()).current;
   const [phase, setPhase] = useState<Phase>('boot');
   const [showAge, setShowAge] = useState(() => !hasAck());
@@ -245,10 +250,12 @@ export function App() {
     const hello = () => {
       const saved = loadIdentity();
       const anon = anonId();
+      const ref = loadCreatorRef();
       socket.emit('hello', {
         ...(saved ?? { nickname: randomNickname() }),
         badge: badgeRef.current,
         ...(anon ? { anon } : {}),
+        ...(ref ? { ref } : {}),
       });
     };
     socket.on('connect', () => {

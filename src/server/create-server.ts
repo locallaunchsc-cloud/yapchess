@@ -7,7 +7,8 @@ import { isTimeControl } from '../shared/time';
 import type { TimeControlId, VoiceMode } from '../shared/types';
 import { loadConfig, turnConfigured, turnMode, type AppConfig } from './config';
 import { Lobby } from './lobby';
-import { DailyMetrics, renderStatsLogin, renderStatsPage, tokenMatches } from './metrics';
+import { CreatorBook } from './creators';
+import { DailyMetrics, renderStatsLogin, renderStatsPage, sealMatches, statsSeal, tokenMatches } from './metrics';
 import { createLogger, type Logger } from './logger';
 import { systemScheduler } from './scheduler';
 
@@ -37,6 +38,7 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
   });
 
   const metrics = new DailyMetrics(() => Date.now(), path.join(process.cwd(), 'data', 'stats.json'));
+  const creators = new CreatorBook(() => Date.now(), path.join(process.cwd(), 'data', 'creators.json'));
   let lobby!: Lobby;
   lobby = new Lobby({
     config,
@@ -49,6 +51,7 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
       if (socketId) io.to(socketId).emit(event, payload);
     },
     metrics,
+    creators,
   });
 
   app.use((req, res, next) => {
@@ -76,18 +79,34 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
     });
   });
 
+  const statsPage = (notice = '', error = '') =>
+    renderStatsPage(metrics.snapshot(), { notice, error, creators: creators.snapshot(), publicUrl: config.publicUrl });
+  const grantStats = (res: express.Response) => {
+    const secure = config.publicUrl.startsWith('https://');
+    res.setHeader(
+      'Set-Cookie',
+      `yap_stats=${statsSeal(config.statsToken)}; HttpOnly; SameSite=Lax; Path=/stats; Max-Age=43200${secure ? '; Secure' : ''}`,
+    );
+  };
+  const statsAuthed = (req: express.Request) => {
+    if (!config.statsToken) return false;
+    const header = req.get('authorization') ?? '';
+    const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
+    if (bearer && tokenMatches(bearer, config.statsToken)) return true;
+    return sealMatches(cookieValue(req.headers.cookie, 'yap_stats'), config.statsToken);
+  };
+
   app.get('/stats', (req, res) => {
     if (!config.statsToken) {
       res.status(404).type('text/plain').send('Not found');
       return;
     }
-    const header = req.get('authorization') ?? '';
-    const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
-    if (bearer && tokenMatches(bearer, config.statsToken)) {
-      res.type('html').send(renderStatsPage(metrics.snapshot()));
+    if (!statsAuthed(req)) {
+      res.type('html').send(renderStatsLogin());
       return;
     }
-    res.type('html').send(renderStatsLogin());
+    grantStats(res);
+    res.type('html').send(statsPage());
   });
   app.post('/stats', express.urlencoded({ extended: false, limit: '1kb' }), (req, res) => {
     if (!config.statsToken) {
@@ -95,11 +114,46 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
       return;
     }
     const token = typeof req.body?.token === 'string' ? req.body.token : '';
-    if (!tokenMatches(token, config.statsToken)) {
+    if (!tokenMatches(token, config.statsToken) && !statsAuthed(req)) {
       res.status(401).type('html').send(renderStatsLogin('That token did not match.'));
       return;
     }
-    res.type('html').send(renderStatsPage(metrics.snapshot()));
+    grantStats(res);
+    res.type('html').send(statsPage());
+  });
+  app.post('/stats/codes', express.urlencoded({ extended: false, limit: '2kb' }), (req, res) => {
+    if (!config.statsToken) {
+      res.status(404).type('text/plain').send('Not found');
+      return;
+    }
+    const token = typeof req.body?.token === 'string' ? req.body.token : '';
+    if (!tokenMatches(token, config.statsToken) && !statsAuthed(req)) {
+      res.status(401).type('html').send(renderStatsLogin('That token did not match.'));
+      return;
+    }
+    const created = creators.create(req.body?.code, req.body?.label);
+    grantStats(res);
+    if (!created.ok) {
+      res.status(400).type('html').send(statsPage('', created.reason));
+      return;
+    }
+    const notice = created.created
+      ? `Created ${created.code}.`
+      : `${created.code} is already a creator code.`;
+    res.type('html').send(statsPage(notice));
+  });
+  app.get('/stats/creators.csv', (req, res) => {
+    if (!config.statsToken) {
+      res.status(404).type('text/plain').send('Not found');
+      return;
+    }
+    if (!statsAuthed(req)) {
+      res.status(401).type('text/plain').send('Unauthorized');
+      return;
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="yapchess-creators.csv"');
+    res.send(creators.csv(config.publicUrl || `${req.protocol}://${req.get('host') ?? ''}`));
   });
 
   app.get('/config.json', (_req, res) => {
@@ -279,6 +333,21 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, maxPerIp: number) {
       lobby.disconnect(socket.id);
     });
   });
+}
+
+function cookieValue(header: string | undefined, name: string): string {
+  if (!header) return '';
+  for (const part of header.split(';')) {
+    const [key, ...rest] = part.trim().split('=');
+    if (key === name) {
+      try {
+        return decodeURIComponent(rest.join('='));
+      } catch {
+        return '';
+      }
+    }
+  }
+  return '';
 }
 
 function clientIp(address: string, forwarded: string | string[] | undefined): string {

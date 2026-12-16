@@ -18,6 +18,8 @@ import {
 import { publicIceServers, staticIceServers, type AppConfig } from './config';
 import { GameRoom } from './game-room';
 import type { Logger } from './logger';
+import { CreatorBook } from './creators';
+import { normalizeCreatorCode } from '../shared/creator';
 import { DailyMetrics, FEATURES, type FeatureName } from './metrics';
 import type { Handle, Scheduler } from './scheduler';
 import { createTurnClient, meteredIceServers, type TurnClient } from './turn';
@@ -36,6 +38,7 @@ type Session = {
   prefs: { timeControl: TimeControlId; voice: VoiceMode };
   skill: SkillSeek | null;
   clipsOn: boolean;
+  ref: string | null;
   gameId: string | null;
   color: Color | null;
   inviteCode: string | null;
@@ -57,6 +60,7 @@ export type LobbyDeps = {
   emit: (playerId: string, event: string, payload: unknown) => void;
   turn?: TurnClient;
   metrics?: DailyMetrics;
+  creators?: CreatorBook;
 };
 
 const TIME_IDS: TimeControlId[] = ['1', '3', '5', '10'];
@@ -70,6 +74,7 @@ export class Lobby {
   private readonly emit: LobbyDeps['emit'];
   private readonly turn: TurnClient;
   private readonly daily: DailyMetrics | undefined;
+  private readonly creators: CreatorBook | undefined;
   private readonly relays = new Map<string, Relay>();
   private readonly sessions = new Map<string, Session>();
   private readonly bySocket = new Map<string, string>();
@@ -99,6 +104,7 @@ export class Lobby {
     this.emit = deps.emit;
     this.turn = deps.turn ?? createTurnClient(deps.config);
     this.daily = deps.metrics;
+    this.creators = deps.creators;
   }
 
   start() {
@@ -293,6 +299,11 @@ export class Lobby {
 
     const anon = typeof body.anon === 'string' ? body.anon : '';
     if (anon) this.daily?.visit(anon);
+    const ref = normalizeCreatorCode(body.ref);
+    if (ref && this.creators?.has(ref)) {
+      session.ref = ref;
+      if (anon) this.creators.visit(ref, anon);
+    }
     this.broadcastStats(true);
     this.flush();
     return { session, replacedSocketId, expired, resumed };
@@ -725,6 +736,7 @@ export class Lobby {
       prefs: { timeControl: '5', voice: 'voice' },
       skill: null,
       clipsOn: false,
+      ref: null,
       gameId: null,
       color: null,
       inviteCode: null,
@@ -917,6 +929,9 @@ export class Lobby {
     this.bind(black, game, 'b');
     this.matches += 1;
     this.daily?.gameStarted();
+    for (const ref of new Set([white.ref, black.ref])) {
+      if (ref) this.creators?.game(ref);
+    }
     this.log.info('matched', { gameId: game.id, timeControl: tc, mode, white: white.id, black: black.id });
     this.relays.set(game.id, {
       username: null,
