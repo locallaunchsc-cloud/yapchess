@@ -145,7 +145,7 @@ describe('matchmaking', () => {
 
   it('rejoins the same game inside the grace window, then awards the win', () => {
     const { lobby, clock, white, black } = pair({ graceMs: 5_000 });
-    expect(lobby.move(white.id, { from: 'e2', to: 'e4' })).toBeUndefined();
+    expect(lobby.move(white.id, { from: 'e2', to: 'e4' }).ok).toBe(true);
     const fen = lobby.inspect(white.id)?.fen;
     const whiteMs = lobby.inspect(white.id)?.whiteMs ?? 0;
     lobby.disconnect('sock-a');
@@ -184,7 +184,15 @@ describe('matchmaking', () => {
     lobby.move(white.id, { from: 'e2', to: 'e5' });
     expect(eventsOf(events, white.id, 'move_rejected').at(-1)?.payload.reason).toBe('illegal');
     expect(lobby.metrics().movesRejected).toBe(2);
-    lobby.move(white.id, { from: 'e2', to: 'e4' });
+    const played = lobby.move(white.id, { id: 'idem-e2e4-0001', from: 'e2', to: 'e4' });
+    expect(played).toMatchObject({ ok: true, duplicate: false, ply: 1 });
+    expect(lobby.metrics().movesAccepted).toBe(1);
+    expect(lobby.move(white.id, { id: 'idem-e2e4-0001', from: 'e2', to: 'e4' })).toMatchObject({
+      ok: true,
+      duplicate: true,
+      ply: 1,
+      fen: played.ok ? played.fen : '',
+    });
     expect(lobby.metrics().movesAccepted).toBe(1);
     expect(lobby.inspect(black.id)?.fen).toContain('4P3');
 

@@ -7,7 +7,8 @@ import { parseSkill, type SkillSeek } from '../shared/skill';
 import { soundFor } from '../shared/sounds';
 import { nextStreak } from '../shared/streak';
 import { timeControlBlurb } from '../shared/time';
-import type { GameView, IceServer, LobbyStats, SessionInfo, TimeControlId, VoiceMode } from '../shared/types';
+import type { GameView, IceServer, LobbyStats, MoveAck, SessionInfo, TimeControlId, VoiceMode } from '../shared/types';
+import { classifyClock, MOVE_ACK_MS, MOVE_ATTEMPTS, shouldAdopt, SYNC_HEARTBEAT_MS } from './move-sync';
 import { friendlyMicError, micAvailable, unlockAudio, useSpeaking } from './audio';
 import { chooseIce, shouldRestartVoice } from './ice';
 import { loadBoardTheme, saveBoardTheme, type BoardThemeId } from './board-theme';
@@ -48,6 +49,7 @@ type Phase = 'boot' | 'lobby' | 'mic' | 'queue' | 'invite' | 'game';
 type Action = { type: 'queue' } | { type: 'invite' } | { type: 'join'; code: string };
 type Premove = { from: string; to: string; promotion?: string };
 type Optimistic = { fen: string; from: string; to: string };
+type MoveRequest = { id: string; from: string; to: string; promotion?: string };
 type Floater = { id: string; emoji: string; yours: boolean };
 
 const EMPTY_STATS: LobbyStats = { playersOnline: 0, gamesInProgress: 0, queue: 0 };
@@ -110,7 +112,11 @@ export function App() {
   const voiceRef = useRef<VoiceSession | null>(null);
   const signalQueueRef = useRef<SignalMessage[]>([]);
   const premoveRef = useRef<Premove | null>(null);
+  const pendingMoveRef = useRef<MoveRequest | null>(null);
   const overrideRef = useRef<string | null>(null);
+  const requestSyncRef = useRef<() => void>(() => {});
+  const emitMoveRef = useRef<(payload: MoveRequest, tries?: number) => void>(() => {});
+  const releasePremoveRef = useRef<(game: GameView) => void>(() => {});
   const pendingRef = useRef<Action | null>(null);
   const prefsRef = useRef({ timeControl: initialPrefs.timeControl, voice: initialPrefs.voice });
   const skillRef = useRef(skill);
@@ -226,12 +232,64 @@ export function App() {
     }
     overrideRef.current = played.fen;
     setOptimistic({ fen: played.fen, from: pending.from, to: pending.to });
-    socketRef.current?.emit('move', {
+    emitMoveRef.current({
+      id: crypto.randomUUID(),
       from: pending.from,
       to: pending.to,
-      promotion: pending.promotion,
+      ...(pending.promotion ? { promotion: pending.promotion } : {}),
     });
   }
+  releasePremoveRef.current = releasePremove;
+
+  function requestSync() {
+    const current = gameRef.current;
+    const socket = socketRef.current;
+    if (!current || current.result || !socket?.connected) return;
+    socket.emit('sync', { ply: current.ply, fen: current.fen });
+  }
+  requestSyncRef.current = requestSync;
+
+  function emitMove(payload: MoveRequest, tries = 1) {
+    pendingMoveRef.current = payload;
+    const socket = socketRef.current;
+    if (!socket?.connected) {
+      window.setTimeout(() => {
+        if (pendingMoveRef.current?.id === payload.id) emitMoveRef.current(payload, tries);
+      }, 250);
+      return;
+    }
+    socket.timeout(MOVE_ACK_MS).emit('move', payload, (err: unknown, ack?: MoveAck) => {
+      if (pendingMoveRef.current?.id !== payload.id) return;
+      if (err || !ack) {
+        if (tries >= MOVE_ATTEMPTS) {
+          pendingMoveRef.current = null;
+          overrideRef.current = null;
+          setOptimistic(null);
+          requestSyncRef.current();
+          return;
+        }
+        emitMoveRef.current(payload, tries + 1);
+        return;
+      }
+      if (!ack.ok) {
+        if (ack.reason === 'opponent_disconnected' && tries < MOVE_ATTEMPTS) {
+          window.setTimeout(() => {
+            if (pendingMoveRef.current?.id === payload.id) emitMoveRef.current(payload, tries + 1);
+          }, 250);
+          return;
+        }
+        pendingMoveRef.current = null;
+        overrideRef.current = null;
+        setOptimistic(null);
+        setToast(moveReason(ack.reason));
+        return;
+      }
+      pendingMoveRef.current = null;
+      const current = gameRef.current;
+      if (!current || current.ply < ack.ply || current.fen !== ack.fen) requestSyncRef.current();
+    });
+  }
+  emitMoveRef.current = emitMove;
 
   function sendAction(action: Action) {
     const socket = socketRef.current;
@@ -304,6 +362,7 @@ export function App() {
         window.__yap = { setFen: (fen: string) => socket.emit('test_set_fen', { fen }) };
       }
       if (info.expired) setToast('That session ended. Fresh start.');
+      if (gameRef.current && !gameRef.current.result) requestSyncRef.current();
       if (!info.resumed) setPhase((current) => (current === 'boot' ? 'lobby' : current));
       else window.setTimeout(() => setPhase((current) => (current === 'boot' ? 'lobby' : current)), 600);
     });
@@ -328,6 +387,7 @@ export function App() {
       setPhase('lobby');
     });
     socket.on('matched', (payload: { game: GameView; freshVoice?: boolean; iceServers?: IceServer[] }) => {
+      pendingMoveRef.current = null;
       premoveRef.current = null;
       setPremove(null);
       setPendingPromo(null);
@@ -341,31 +401,66 @@ export function App() {
       playSound('start');
     });
     socket.on('state', (payload: { game: GameView; iceServers?: IceServer[] }) => {
+      const current = gameRef.current;
+      const decision = shouldAdopt(current, payload.game, 'state');
+      if (decision === 'ignore') return;
       const hadVoice = Boolean(voiceRef.current);
       adopt(payload.game);
+      releasePremoveRef.current(payload.game);
       if (!hadVoice) startVoiceRef.current(payload.game, payload.iceServers);
     });
-    socket.on('moved', (payload: { game: GameView; san: string; flags: string }) => {
-      adopt(payload.game);
+    socket.on('moved', (payload: { game: GameView; san: string; flags: string; ply?: number; fen?: string; moveId?: string }) => {
+      const current = gameRef.current;
+      const incoming = {
+        ...payload.game,
+        ply: payload.ply ?? payload.game.ply,
+        fen: payload.fen ?? payload.game.fen,
+      };
+      const decision = shouldAdopt(current, incoming, 'moved');
+      if (decision === 'ignore') return;
+      if (decision === 'resync') {
+        requestSyncRef.current();
+        return;
+      }
+      if (payload.moveId && pendingMoveRef.current?.id === payload.moveId) pendingMoveRef.current = null;
+      adopt(incoming);
       playSound(soundFor(payload));
-      releasePremove(payload.game);
+      releasePremoveRef.current(incoming);
     });
     socket.on('move_rejected', (payload: { reason?: string }) => {
+      if (payload.reason === 'opponent_disconnected' && pendingMoveRef.current) return;
+      pendingMoveRef.current = null;
       overrideRef.current = null;
       setOptimistic(null);
       premoveRef.current = null;
       setPremove(null);
       setToast(moveReason(payload.reason));
     });
-    socket.on('clock', (payload: { whiteMs: number; blackMs: number; serverNow: number; clockRunning: boolean; turn: 'w' | 'b' }) => {
-      setGame((current) => {
-        if (!current) return current;
-        const next = { ...current, ...payload };
+    socket.on('clock', (payload: { whiteMs: number; blackMs: number; serverNow: number; clockRunning: boolean; turn: 'w' | 'b'; ply?: number; fen?: string }) => {
+      const current = gameRef.current;
+      if (!current || current.result) return;
+      const decision = classifyClock(current, payload);
+      if (decision === 'resync') {
+        requestSyncRef.current();
+        return;
+      }
+      if (decision !== 'times' || payload.ply !== current.ply) return;
+      setGame((game) => {
+        if (!game || game.id !== current.id || game.ply !== payload.ply) return game;
+        const next = {
+          ...game,
+          whiteMs: payload.whiteMs,
+          blackMs: payload.blackMs,
+          serverNow: payload.serverNow,
+          clockRunning: payload.clockRunning,
+          turn: payload.turn,
+        };
         gameRef.current = next;
         return next;
       });
     });
     socket.on('game_over', (payload: { game: GameView }) => {
+      pendingMoveRef.current = null;
       premoveRef.current = null;
       setPremove(null);
       setPendingPromo(null);
@@ -447,6 +542,27 @@ export function App() {
     beginRef.current({ type: 'join', code: joinCode });
   }, [sessionReady, showAge, showIntro, joinCode]);
 
+  useEffect(() => {
+    if (phase !== 'game' || game?.status !== 'active') return;
+    const id = window.setInterval(() => requestSyncRef.current(), SYNC_HEARTBEAT_MS);
+    return () => window.clearInterval(id);
+  }, [phase, game?.id, game?.status]);
+
+  useEffect(() => {
+    const wake = () => {
+      if (document.visibilityState === 'hidden') return;
+      requestSyncRef.current();
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('focus', wake);
+    window.addEventListener('pageshow', wake);
+    return () => {
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('focus', wake);
+      window.removeEventListener('pageshow', wake);
+    };
+  }, []);
+
   async function enableMic() {
     setMicError(null);
     const mic = micAvailable();
@@ -504,7 +620,7 @@ export function App() {
     }
     overrideRef.current = played.fen;
     setOptimistic({ fen: played.fen, from, to });
-    socketRef.current?.emit('move', { from, to, promotion });
+    emitMoveRef.current({ id: crypto.randomUUID(), from, to, ...(promotion ? { promotion } : {}) });
   }
 
   function promote(piece: Promotion) {

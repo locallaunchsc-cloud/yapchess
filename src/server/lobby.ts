@@ -10,6 +10,7 @@ import {
   type Color,
   type GameView,
   type IceServer,
+  type MoveAck,
   type LobbyStats,
   type SessionInfo,
   type TimeControlId,
@@ -503,25 +504,46 @@ export class Lobby {
     this.flush();
   }
 
-  move(playerId: string, payload: unknown) {
-    const game = this.gameOf(playerId);
-    if (!game) return;
+  move(playerId: string, payload: unknown): MoveAck {
     const body = asRecord(payload);
+    const moveId = cleanMoveId(body.id);
+    const game = this.gameOf(playerId);
+    if (!game) return { ok: false, moveId, ply: 0, fen: '', reason: 'no_game' };
     const from = typeof body.from === 'string' ? body.from : '';
     const to = typeof body.to === 'string' ? body.to : '';
     const promotion = typeof body.promotion === 'string' ? body.promotion : undefined;
-    const result = game.move(playerId, from, to, promotion, this.now());
+    const result = game.move(playerId, from, to, promotion, this.now(), moveId);
     if (!result.ok) {
       this.movesRejected += 1;
       this.log.debug('move_rejected', { playerId, reason: result.reason, from, to });
-      this.send(playerId, 'move_rejected', { reason: result.reason });
-      this.send(playerId, 'state', { game: game.view(playerId, this.now()) });
+      const view = game.view(playerId, this.now());
+      this.send(playerId, 'move_rejected', { reason: result.reason, moveId, ply: view.ply, fen: view.fen });
+      this.send(playerId, 'state', { game: view });
       this.flush();
-      return;
+      return { ok: false, moveId, ply: view.ply, fen: view.fen, reason: result.reason };
     }
-    this.movesAccepted += 1;
-    this.pushMoved(game, result);
-    if (game.result) this.onGameEnded(game);
+    if (!result.duplicate) {
+      this.movesAccepted += 1;
+      this.pushMoved(game, { ...result, moveId });
+      if (game.result) this.onGameEnded(game);
+    }
+    this.flush();
+    return { ok: true, moveId, ply: result.ply, fen: result.fen, duplicate: result.duplicate };
+  }
+
+  /** Compare the caller's ply and FEN to the game and send a full snapshot when they differ. */
+  sync(playerId: string, payload: unknown) {
+    const game = this.gameOf(playerId);
+    if (!game) return;
+    const body = asRecord(payload);
+    const ply = typeof body.ply === 'number' && Number.isInteger(body.ply) ? body.ply : -1;
+    const fen = typeof body.fen === 'string' ? body.fen : '';
+    const view = game.view(playerId, this.now());
+    if (game.result || ply !== view.ply || fen !== view.fen) {
+      this.send(playerId, 'state', { game: view });
+    } else {
+      this.send(playerId, 'sync_ok', { ply: view.ply, fen: view.fen });
+    }
     this.flush();
   }
 
@@ -1134,6 +1156,8 @@ export class Lobby {
             serverNow: now,
             clockRunning: view.clockRunning,
             turn: view.turn,
+            ply: view.ply,
+            fen: view.fen,
           });
         }
       }
@@ -1167,18 +1191,22 @@ export class Lobby {
 
   private pushMoved(
     game: GameRoom,
-    result: { san: string; flags: string; color: Color },
+    result: { san: string; flags: string; color: Color; moveId: string },
   ) {
     const now = this.now();
     for (const id of [game.whiteId, game.blackId]) {
       if (!this.sessions.get(id)?.connected) continue;
+      const view = game.view(id, now);
       this.send(id, 'moved', {
-        game: game.view(id, now),
+        game: view,
         san: result.san,
         flags: result.flags,
         color: result.color,
         from: game.lastMove?.from,
         to: game.lastMove?.to,
+        ply: view.ply,
+        fen: view.fen,
+        moveId: result.moveId,
       });
     }
   }
@@ -1279,6 +1307,13 @@ export class Lobby {
       this.flushing = false;
     }
   }
+}
+
+function cleanMoveId(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(trimmed)) return '';
+  return trimmed;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

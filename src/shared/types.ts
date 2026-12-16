@@ -29,10 +29,16 @@ export type HistoryMove = {
   flags: string;
 };
 
+export type MoveAck =
+  | { ok: true; moveId: string; ply: number; fen: string; duplicate: boolean }
+  | { ok: false; moveId: string; ply: number; fen: string; reason: string };
+
 export type GameView = {
   id: string;
   mode: 'random' | 'invite';
   timeControl: TimeControlId;
+  /** Half-moves played. The server assigns this; clients treat a gap as a missed move. */
+  ply: number;
   fen: string;
   turn: Color;
   yourColor: Color;

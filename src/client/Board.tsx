@@ -52,9 +52,12 @@ export function Board({
   }, []);
   useEffect(() => {
     setSelected(null);
+    setDragging(null);
     setMarks([]);
     setArrows([]);
     setDraft(null);
+    stopDrag.current?.();
+    stopDrag.current = null;
   }, [fen, yourColor]);
 
   const ourTurn = turn === yourColor;

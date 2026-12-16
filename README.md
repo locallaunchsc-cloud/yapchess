@@ -46,7 +46,7 @@ WebKit needs the system libraries from `install-deps`, including GStreamer. With
 
 ## What the server decides
 
-- Every move is checked. Illegal and out-of-turn moves are rejected and do not change the board.
+- Every move is checked. Illegal and out-of-turn moves are rejected and do not change the board. Each accepted move gets a ply number and is broadcast with the resulting FEN. The client acks it, retries the same move id if the ack is lost, and asks for a full snapshot when its ply or FEN falls behind (on reconnect, when the tab is focused, and every few seconds during a game).
 - The clock is the server's clock. A dropped player pauses it. Moves wait until both people are back.
 - Reconnect grace is 25 seconds (`RECONNECT_GRACE_MS`). Refreshing the tab resumes the same game, board, clock, and voice. If they don't return, the other player wins. If both stay gone, the game is abandoned.
 - Matchmaking is synchronous. Same time control first (1, 3, 5, or 10 minutes, all +0). After `FLEX_WAIT_MS` (8 seconds) a waiter can meet a different clock, and the game uses the shorter one.

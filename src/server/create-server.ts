@@ -4,7 +4,7 @@ import express from 'express';
 import { createServer as createHttp, type Server as HttpServer } from 'node:http';
 import { Server } from 'socket.io';
 import { isTimeControl } from '../shared/time';
-import type { TimeControlId, VoiceMode } from '../shared/types';
+import type { MoveAck, TimeControlId, VoiceMode } from '../shared/types';
 import { loadConfig, turnConfigured, turnMode, type AppConfig } from './config';
 import { Lobby } from './lobby';
 import { PlusBilling } from './billing';
@@ -340,7 +340,22 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, config: AppConfig, b
     socket.on('invite_create', (payload: unknown) => guard(() => lobby.createInvite(playerId as string, payload)));
     socket.on('invite_cancel', () => guard(() => lobby.cancelInvite(playerId as string)));
     socket.on('invite_join', (payload: unknown) => guard(() => lobby.joinInvite(playerId as string, payload)));
-    socket.on('move', (payload: unknown) => guard(() => lobby.move(playerId as string, payload)));
+    socket.on('move', (payload: unknown, ack?: unknown) => {
+      const reply = (body: MoveAck) => {
+        if (typeof ack === 'function') (ack as (value: MoveAck) => void)(body);
+      };
+      if (!playerId) {
+        reply({ ok: false, moveId: '', ply: 0, fen: '', reason: 'no_session' });
+        return;
+      }
+      try {
+        reply(lobby.move(playerId, payload));
+      } catch (error) {
+        log.error('socket_handler', { error: errorText(error), playerId });
+        reply({ ok: false, moveId: '', ply: 0, fen: '', reason: 'internal' });
+      }
+    });
+    socket.on('sync', (payload: unknown) => guard(() => lobby.sync(playerId as string, payload)));
     socket.on('resign', () => guard(() => lobby.resign(playerId as string)));
     socket.on('next', () => guard(() => lobby.next(playerId as string)));
     socket.on('offer_draw', () => guard(() => lobby.offerDraw(playerId as string)));

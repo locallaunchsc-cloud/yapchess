@@ -37,6 +37,8 @@ export class GameRoom {
   blackConnected: boolean;
   lastMove: { from: string; to: string } | null = null;
   endNotified = false;
+  /** Successful client move ids. A retry returns the same ply and is not applied again. */
+  private readonly appliedMoves = new Map<string, { san: string; flags: string; color: Color; ply: number; fen: string }>();
   roomCode: string | null = null;
   whiteClips = false;
   blackClips = false;
@@ -207,7 +209,14 @@ export class GameRoom {
     toRaw: string,
     promotion: string | undefined,
     now: number,
-  ): { ok: true; san: string; flags: string; color: Color } | { ok: false; reason: string } {
+    moveId = '',
+  ):
+    | { ok: true; san: string; flags: string; color: Color; ply: number; fen: string; duplicate: boolean }
+    | { ok: false; reason: string } {
+    if (moveId) {
+      const prior = this.appliedMoves.get(moveId);
+      if (prior) return { ok: true, ...prior, duplicate: true };
+    }
     if (this.result) return { ok: false, reason: 'finished' };
     const color = this.colorOf(playerId);
     if (!color) return { ok: false, reason: 'not_player' };
@@ -247,7 +256,10 @@ export class GameRoom {
     this.drawOffer = null;
     this.evaluateEnd();
     if (this.result) this.clockRunning = false;
-    return { ok: true, san: played.san, flags: played.flags, color };
+    const ply = this.chess.history().length;
+    const fen = this.chess.fen();
+    if (moveId) this.appliedMoves.set(moveId, { san: played.san, flags: played.flags, color, ply, fen });
+    return { ok: true, san: played.san, flags: played.flags, color, ply, fen, duplicate: false };
   }
 
   resign(playerId: string, now: number, reason: 'resignation' | 'skip') {
@@ -308,6 +320,7 @@ export class GameRoom {
       return false;
     }
     this.lastMove = null;
+    this.appliedMoves.clear();
     this.result = null;
     this.endNotified = false;
     this.drawOffer = null;
@@ -340,6 +353,7 @@ export class GameRoom {
       mode: this.mode,
       timeControl: this.timeControl,
       fen: this.chess.fen(),
+      ply: this.chess.history().length,
       turn: this.chess.turn(),
       yourColor,
       whiteName: this.whiteName,
