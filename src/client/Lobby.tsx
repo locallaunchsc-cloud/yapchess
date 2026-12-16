@@ -3,11 +3,10 @@ import { BRAND } from '../shared/brand';
 import { BADGES, type Badge } from '../shared/flair';
 import type { SkillSeek } from '../shared/skill';
 import { TIME_CONTROLS } from '../shared/time';
-import type { LobbyStats, TimeControlId, VoiceMode } from '../shared/types';
+import type { LobbyStats, TimeControlId } from '../shared/types';
 import type { BoardThemeId } from './board-theme';
 import type { PieceSetId } from './pieces';
 import { useT } from './i18n';
-import { MicBannerSlot } from './MicBanner';
 import { MiniBoard } from './MiniBoard';
 import { Settings } from './settings';
 
@@ -18,13 +17,11 @@ type Props = {
   nickname: string;
   streak: number;
   timeControl: TimeControlId;
-  voice: VoiceMode;
   soundOn: boolean;
   theme: BoardThemeId;
   pieceSet: PieceSetId;
   badge: Badge;
   onTime: (id: TimeControlId) => void;
-  onVoice: (mode: VoiceMode) => void;
   onNick: (nickname: string) => void;
   onSound: () => void;
   onTheme: (id: BoardThemeId) => void;
@@ -176,29 +173,6 @@ export function Lobby(props: Props) {
               <p className="hint">{tr('lobby.skillHint')}</p>
             ) : null}
           </div>
-        <div className="choices voice" role="group" aria-label={tr('lobby.voice')}>
-          <button
-            type="button"
-            className={props.voice === 'voice' ? 'choice on' : 'choice'}
-            data-testid="voice-talk"
-            aria-pressed={props.voice === 'voice'}
-            onClick={() => props.onVoice('voice')}
-          >
-            <strong>{tr('lobby.voiceOn')}</strong>
-            <span>{tr('lobby.voiceOnHint')}</span>
-          </button>
-          <button
-            type="button"
-            className={props.voice === 'listen' ? 'choice on' : 'choice'}
-            data-testid="voice-listen"
-            aria-pressed={props.voice === 'listen'}
-            onClick={() => props.onVoice('listen')}
-          >
-            <strong>{tr('lobby.listen')}</strong>
-            <span>{tr('lobby.listenHint')}</span>
-          </button>
-        </div>
-        <MicBannerSlot />
         <button type="button" className="primary xl" data-testid="find-match" onClick={props.onFind}>
           {tr('lobby.find')}
         </button>
@@ -254,7 +228,6 @@ export function QueueScreen({
       <div className="pulse" aria-hidden="true" />
       <h2>{label}</h2>
       <p>{detail}</p>
-      <MicBannerSlot />
       <div className="row">
         {onRandom ? (
           <button type="button" className="primary" data-testid="play-random" onClick={onRandom}>
@@ -288,7 +261,6 @@ export function InviteScreen({
         {code ?? '······'}
       </p>
       {link ? <p className="linkish">{link}</p> : <p>{tr('invite.creating')}</p>}
-      <MicBannerSlot />
       <div className="row">
         <button type="button" className="primary" data-testid="copy-invite" onClick={onCopy} disabled={!code}>
           {tr('invite.copy')}

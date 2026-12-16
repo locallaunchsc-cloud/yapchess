@@ -34,7 +34,7 @@ class Bot {
     socket.on('session', () => {
       if (stopped.current || this.queuedOnce) return;
       this.queuedOnce = true;
-      socket.emit('queue', { timeControl, voice: 'listen' });
+      socket.emit('queue', { timeControl, voice: 'voice', micLive: true });
     });
     socket.on('matched', (payload: { game: View }) => {
       this.skipping = false;

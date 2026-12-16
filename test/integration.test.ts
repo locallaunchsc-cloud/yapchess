@@ -92,7 +92,7 @@ describe('socket server', () => {
           new Promise<void>((resolve) => {
             if (client.matched.length > 0) resolve();
             else client.socket.once('matched', () => resolve());
-            client.socket.emit('queue', { timeControl: '5', voice: 'listen' });
+            client.socket.emit('queue', { timeControl: '5', voice: 'voice', micLive: true });
           }),
       ),
     );

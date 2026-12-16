@@ -23,6 +23,7 @@ import type { Logger } from './logger';
 import { ClipAllowance } from './clip-allowance';
 import { CreatorBook } from './creators';
 import { normalizeCreatorCode } from '../shared/creator';
+import { MIC_RESTORE_MS } from '../shared/mic-policy';
 import { DailyMetrics, FEATURES, type FeatureName } from './metrics';
 import type { Handle, Scheduler } from './scheduler';
 import { createTurnClient, meteredIceServers, type TurnClient } from './turn';
@@ -52,6 +53,8 @@ type Session = {
   enqueuedAt: number | null;
   disconnectedAt: number | null;
   wantsQueue: boolean;
+  /** True only after this client reports a live microphone track. */
+  micLive: boolean;
 };
 
 type Outbound = { id: string; event: string; payload: unknown };
@@ -92,6 +95,7 @@ export class Lobby {
   private readonly games = new Map<string, GameRoom>();
   private readonly invites = new Map<string, { hostId: string; createdAt: number }>();
   private readonly graceTimers = new Map<string, Handle>();
+  private readonly micTimers = new Map<string, Handle>();
   private pending: Outbound[] = [];
   private flushing = false;
   private matching = false;
@@ -127,6 +131,8 @@ export class Lobby {
     this.loop = null;
     for (const handle of this.graceTimers.values()) handle.cancel();
     this.graceTimers.clear();
+    for (const handle of this.micTimers.values()) handle.cancel();
+    this.micTimers.clear();
   }
 
   pump() {
@@ -328,6 +334,7 @@ export class Lobby {
     if (!playerId) return;
     const session = this.sessions.get(playerId);
     if (!session || session.socketId !== socketId) return;
+    this.clearMicTimer(playerId);
     this.bySocket.delete(socketId);
     session.socketId = null;
     session.connected = false;
@@ -360,6 +367,11 @@ export class Lobby {
   queue(playerId: string, timeControl: TimeControlId, voice: VoiceMode, skillRaw?: unknown) {
     const session = this.sessions.get(playerId);
     if (!session) return;
+    if (voice !== 'voice') {
+      this.sendMicRequired(session.id);
+      return;
+    }
+    session.micLive = true;
     const wantsSkill = skillRaw != null;
     const skill = wantsSkill ? parseSkill(skillRaw) : null;
     if (wantsSkill && !skill) {
@@ -389,7 +401,7 @@ export class Lobby {
       this.invites.delete(session.inviteCode);
       session.inviteCode = null;
     }
-    session.prefs = { timeControl, voice };
+    session.prefs = { timeControl, voice: 'voice' };
     session.skill = skill;
     if (skill) this.daily?.use('skill');
     this.removeFromQueue(session.id);
@@ -426,8 +438,13 @@ export class Lobby {
       return;
     }
     const body = asRecord(payload);
+    if (body.micLive !== true) {
+      this.sendMicRequired(session.id);
+      return;
+    }
+    session.micLive = true;
+    session.prefs.voice = 'voice';
     if (isTimeControl(body.timeControl)) session.prefs.timeControl = body.timeControl;
-    if (body.voice === 'listen' || body.voice === 'voice') session.prefs.voice = body.voice;
     if (session.gameId) {
       const game = this.games.get(session.gameId);
       if (game && !game.result) {
@@ -462,9 +479,13 @@ export class Lobby {
     const session = this.sessions.get(playerId);
     if (!session) return;
     const body = asRecord(payload);
+    if (body.micLive !== true) {
+      this.sendMicRequired(session.id);
+      return;
+    }
+    session.micLive = true;
+    session.prefs = { ...session.prefs, voice: 'voice' };
     const code = typeof body.code === 'string' ? body.code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) : '';
-    const voice: VoiceMode = body.voice === 'listen' ? 'listen' : 'voice';
-    session.prefs = { ...session.prefs, voice };
     const invite = this.invites.get(code);
     if (!invite) {
       this.send(session.id, 'error', { code: 'invite_missing', key: 'error.inviteExpired', message: "That invite expired or doesn't exist." });
@@ -490,6 +511,10 @@ export class Lobby {
     if (!host.connected) {
       this.send(session.id, 'error', { code: 'invite_away', key: 'error.inviteAway', message: 'The host stepped away. Ask them for a fresh link.' });
       this.flush();
+      return;
+    }
+    if (!host.micLive) {
+      this.sendMicRequired(session.id);
       return;
     }
     if (!hasPlus('rooms', session.plus) || !hasPlus('rooms', host.plus)) {
@@ -584,6 +609,10 @@ export class Lobby {
       this.flush();
       return;
     }
+    if (!session.micLive) {
+      this.sendMicRequired(session.id);
+      return;
+    }
     session.skipTimes.push(this.now());
     if (session.gameId) {
       const game = this.games.get(session.gameId);
@@ -596,7 +625,7 @@ export class Lobby {
       if (opponent) session.blocked.add(opponent);
       if (game) this.markLeft(game, session);
     }
-    this.queue(session.id, session.prefs.timeControl, session.prefs.voice, session.skill);
+    this.queue(session.id, session.prefs.timeControl, 'voice', session.skill);
   }
 
   offerDraw(playerId: string) {
@@ -632,15 +661,19 @@ export class Lobby {
     if (session.color === 'w') game.rematchWhite = true;
     if (session.color === 'b') game.rematchBlack = true;
     if (game.rematchWhite && game.rematchBlack) {
-      game.rematchStarted = true;
       const previousWhite = game.whiteId;
       const previousBlack = game.blackId;
       const tc = game.timeControl;
       const mode = game.mode;
       const whiteSession = this.sessions.get(previousWhite);
       const blackSession = this.sessions.get(previousBlack);
-      if (whiteSession) this.markLeft(game, whiteSession);
-      if (blackSession) this.markLeft(game, blackSession);
+      if (!whiteSession?.micLive || !blackSession?.micLive) {
+        this.sendMicRequired(session.id);
+        return;
+      }
+      game.rematchStarted = true;
+      this.markLeft(game, whiteSession);
+      this.markLeft(game, blackSession);
       // Swap colors: the player who had black moves first this time.
       this.createGame(previousBlack, previousWhite, tc, mode, previousBlack, false);
     } else this.pushState(game);
@@ -706,17 +739,27 @@ export class Lobby {
     const session = this.sessions.get(playerId);
     if (!session) return;
     const body = asRecord(payload);
-    if (body.mode === 'listen' || body.mode === 'voice') session.prefs = { ...session.prefs, voice: body.mode };
-    const muted = body.muted === true;
+    if (typeof body.micLive === 'boolean') this.applyMic(session, body.micLive);
+    session.prefs.voice = 'voice';
     const game = this.gameOf(playerId);
-    if (!game) {
-      this.flush();
-      return;
+    if (body.micLive !== false && game && !game.result && typeof body.muted === 'boolean') {
+      if (session.id === game.whiteId) game.whiteVoice = 'voice';
+      else if (session.id === game.blackId) game.blackVoice = 'voice';
+      const opponent = game.opponentId(session.id);
+      if (opponent) this.send(opponent, 'peer_voice', { muted: body.muted, mode: 'voice' });
     }
-    if (session.id === game.whiteId) game.whiteVoice = session.prefs.voice;
-    else if (session.id === game.blackId) game.blackVoice = session.prefs.voice;
-    const opponent = game.opponentId(session.id);
-    if (opponent) this.send(opponent, 'peer_voice', { muted, mode: session.prefs.voice });
+    this.flush();
+  }
+
+  refuseMic(playerId: string) {
+    this.sendMicRequired(playerId);
+  }
+
+  /** The client says whether a live microphone track exists right now. */
+  reportMic(playerId: string, live: boolean) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    this.applyMic(session, live);
     this.flush();
   }
 
@@ -857,6 +900,7 @@ export class Lobby {
       enqueuedAt: null,
       disconnectedAt: null,
       wantsQueue: false,
+      micLive: false,
     };
     this.sessions.set(session.id, session);
     return session;
@@ -919,10 +963,10 @@ export class Lobby {
       matched = false;
       for (let i = 0; i < queue.length && !matched; i += 1) {
         const a = queue[i];
-        if (!a) continue;
+        if (!a || !this.canQueue(a)) continue;
         for (let j = i + 1; j < queue.length; j += 1) {
           const b = queue[j];
-          if (!b || this.isBlocked(a, b)) continue;
+          if (!b || !this.canQueue(b) || this.isBlocked(a, b)) continue;
           this.removeFromQueue(a);
           this.removeFromQueue(b);
           this.createGame(a, b, tc, 'random');
@@ -977,7 +1021,7 @@ export class Lobby {
 
   private canQueue(id: string): boolean {
     const session = this.sessions.get(id);
-    if (!session || !session.connected || session.enqueuedAt == null) return false;
+    if (!session || !session.connected || !session.micLive || session.enqueuedAt == null) return false;
     if (session.gameId) {
       const game = this.games.get(session.gameId);
       if (game && !game.result) return false;
@@ -1215,6 +1259,8 @@ export class Lobby {
   private onGameEnded(game: GameRoom) {
     if (game.endNotified) return;
     game.endNotified = true;
+    this.clearMicTimer(game.whiteId);
+    this.clearMicTimer(game.blackId);
     if (game.result && game.result.reason !== 'abandoned') {
       this.daily?.gameFinished(Math.max(0, this.now() - game.createdAt));
     }
@@ -1270,6 +1316,54 @@ export class Lobby {
       this.dropIfIdle(playerId);
       this.flush();
     });
+  }
+
+  private sendMicRequired(playerId: string) {
+    this.send(playerId, 'error', {
+      code: 'mic_required',
+      key: 'error.micRequired',
+      message: 'Turn on your mic to play.',
+    });
+    this.flush();
+  }
+
+  private applyMic(session: Session, live: boolean) {
+    session.micLive = live;
+    if (live) {
+      this.clearMicTimer(session.id);
+      return;
+    }
+    const wasQueued = session.wantsQueue || session.enqueuedAt != null;
+    this.removeFromQueue(session.id);
+    session.wantsQueue = false;
+    session.enqueuedAt = null;
+    if (wasQueued) this.send(session.id, 'queue_left', {});
+    if (session.inviteCode) {
+      this.invites.delete(session.inviteCode);
+      session.inviteCode = null;
+      this.send(session.id, 'invite_cancelled', {});
+    }
+    const game = this.gameOf(session.id);
+    if (!game || game.result) return;
+    const opponent = game.opponentId(session.id);
+    if (opponent) this.send(opponent, 'peer_voice', { muted: true, mode: 'voice' });
+    if (this.micTimers.has(session.id)) return;
+    const handle = this.schedule.after(MIC_RESTORE_MS, () => {
+      this.micTimers.delete(session.id);
+      const current = this.sessions.get(session.id);
+      if (!current || current.micLive) return;
+      const active = this.gameOf(session.id);
+      if (!active || active.result) return;
+      active.abandon();
+      this.onGameEnded(active);
+      this.flush();
+    });
+    this.micTimers.set(session.id, handle);
+  }
+
+  private clearMicTimer(playerId: string) {
+    this.micTimers.get(playerId)?.cancel();
+    this.micTimers.delete(playerId);
   }
 
   private clearGrace(playerId: string) {

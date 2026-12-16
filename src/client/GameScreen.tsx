@@ -10,7 +10,9 @@ import type { PieceSetId } from './pieces';
 import { Board } from './Board';
 import { ClipDock } from './ClipDock';
 import { useT } from './i18n';
-import { MicBannerSlot, OpponentMicSlot } from './MicBanner';
+import { OpponentMicSlot } from './MicBanner';
+import { MicRestore } from './gates';
+import type { MicBlock } from './mic';
 import { clipIntroFresh, downloadClip, markClipIntroSeen, shareClip } from './clips';
 import { MiniBoard } from './MiniBoard';
 import { Piece } from './pieces';
@@ -33,6 +35,10 @@ type Props = {
   voiceLabel: string;
   needsTap: boolean;
   muted: boolean;
+  muteLeft: number | null;
+  restoreSeconds: number | null;
+  restoreBlock: MicBlock | null;
+  onRestoreMic: () => void;
   opponentMuted: boolean;
   speakingYou: boolean;
   speakingOpp: boolean;
@@ -214,7 +220,9 @@ export function GameScreen(props: Props) {
           tag={tr('game.stranger')}
         />
         <OpponentMicSlot />
-        <MicBannerSlot />
+        {props.restoreSeconds != null ? (
+          <MicRestore seconds={props.restoreSeconds} block={props.restoreBlock} onAllow={props.onRestoreMic} />
+        ) : null}
         <div className="board-wrap">
           {props.linkDown ? (
             <div className="banner" data-testid="connection-banner">
@@ -334,11 +342,13 @@ export function GameScreen(props: Props) {
           <button type="button" className="primary" data-testid="btn-next" onClick={props.onNext}>
             {tr('game.next')}
           </button>
-          {game.yourVoice === 'voice' ? (
-            <button type="button" className="ghost" data-testid="btn-mute" aria-pressed={props.muted} onClick={props.onMute}>
-              {props.muted ? tr('game.unmute') : tr('game.mute')}
-            </button>
-          ) : null}
+          <button type="button" className="ghost" data-testid="btn-mute" aria-pressed={props.muted} onClick={props.onMute}>
+            {props.muteLeft != null ? (
+              <span data-testid="mute-countdown">{tr('mic.muteCountdown', { seconds: props.muteLeft })}</span>
+            ) : (
+              tr('game.mute')
+            )}
+          </button>
           <button type="button" className="ghost" data-testid="btn-resign" onClick={props.onResign} disabled={finished}>
             {tr('game.resign')}
           </button>

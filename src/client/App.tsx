@@ -8,6 +8,7 @@ import { PLUS_PRICE_LABEL, type PlusStatus } from '../shared/plus';
 import { parseSkill, type SkillSeek } from '../shared/skill';
 import { soundFor } from '../shared/sounds';
 import { nextStreak } from '../shared/streak';
+import { MIC_RESTORE_MS, MUTE_LIMIT_SECONDS } from '../shared/mic-policy';
 import { timeControlBlurb } from '../shared/time';
 import type { GameView, IceServer, LobbyStats, MoveAck, SessionInfo, TimeControlId, VoiceMode } from '../shared/types';
 import { classifyClock, MOVE_ACK_MS, MOVE_ATTEMPTS, shouldAdopt, SYNC_HEARTBEAT_MS } from './move-sync';
@@ -20,8 +21,8 @@ import { GameScreen } from './GameScreen';
 import { useT } from './i18n';
 import { MicUiProvider } from './MicBanner';
 import { PlusOffer } from './PlusOffer';
-import { AgeGate, Explainer } from './gates';
-import { bannerKind, micIsLive, opponentMicOff, voiceForMatch, type MicKind } from './mic';
+import { AgeGate, Explainer, MicGate } from './gates';
+import { opponentMicOff, trackIsLive, type MicBlock } from './mic';
 import './global';
 import { InviteScreen, Lobby, QueueScreen } from './Lobby';
 import { loadClipUsed, saveClipUsed } from './clips';
@@ -82,7 +83,6 @@ export function App() {
   const [nickname, setNickname] = useState('');
   const [streak, setStreak] = useState(() => loadStreak());
   const [timeControl, setTimeControl] = useState<TimeControlId>(initialPrefs.timeControl);
-  const [voiceMode, setVoiceMode] = useState<VoiceMode>(initialPrefs.voice);
   const [soundOn, setSoundOn] = useState(() => loadSound());
   const [boardTheme, setBoardTheme] = useState<BoardThemeId>(() => loadBoardTheme());
   const [pieceSet, setPieceSet] = useState<PieceSetId>(() => loadPieceSet());
@@ -111,7 +111,11 @@ export function App() {
   const [sessionReady, setSessionReady] = useState(false);
   const [plus, setPlus] = useState<PlusStatus>(EMPTY_PLUS);
   const [upgrade, setUpgrade] = useState<MessageKey | null>(null);
-  const [micBlock, setMicBlock] = useState<MicKind | null>(null);
+  const [micBlock, setMicBlock] = useState<MicBlock | null>(null);
+  const [pendingPlay, setPendingPlay] = useState<Action | null>(null);
+  const [restoreUntil, setRestoreUntil] = useState<number | null>(null);
+  const [muteLeft, setMuteLeft] = useState<number | null>(null);
+  const [clockNow, setClockNow] = useState(() => Date.now());
   const [freeClipsLeft, setFreeClipsLeft] = useState<number | null>(() => Math.max(0, FREE_CLIPS - loadClipUsed(anonId())));
 
   const socketRef = useRef<Socket | null>(null);
@@ -125,10 +129,15 @@ export function App() {
   const requestSyncRef = useRef<() => void>(() => {});
   const emitMoveRef = useRef<(payload: MoveRequest, tries?: number) => void>(() => {});
   const releasePremoveRef = useRef<(game: GameView) => void>(() => {});
-  const prefsRef = useRef({ timeControl: initialPrefs.timeControl, voice: initialPrefs.voice });
+  const prefsRef = useRef({ timeControl: initialPrefs.timeControl, voice: 'voice' as VoiceMode });
+  const phaseRef = useRef<Phase>('boot');
+  const micLiveRef = useRef<boolean | null>(null);
+  const micEpoch = useRef(0);
+  const loseMicRef = useRef<() => void>(() => {});
   const skillRef = useRef(skill);
   const plusRef = useRef(plus);
   plusRef.current = plus;
+  phaseRef.current = phase;
   const badgeRef = useRef(badge);
   const mutedRef = useRef(false);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -184,7 +193,12 @@ export function App() {
     setPhase('game');
     overrideRef.current = null;
     setOptimistic(null);
-    if (next.result) applyStreak(next);
+    if (next.result) {
+      applyStreak(next);
+      setRestoreUntil(null);
+      return;
+    }
+    if (!next.result) onMic(trackIsLive(localStreamRef.current));
   }
 
   function applyStreak(next: GameView) {
@@ -304,29 +318,67 @@ export function App() {
       setToast(t('toast.connecting'));
       return;
     }
+    if (!trackIsLive(localStreamRef.current)) {
+      setPendingPlay(action);
+      return;
+    }
     const prefs = prefsRef.current;
-    const voice = voiceForMatch(prefs.voice, micIsLive(localStreamRef.current, mutedRef.current));
+    const voice = 'voice' as const;
     if (action.type === 'queue') {
       setWaitKind('queue');
       const seek = plusRef.current.entitled && skillRef.current.enabled ? parseSkill(skillRef.current) : null;
       socket.emit('queue', {
         timeControl: prefs.timeControl,
         voice,
+        micLive: true,
         ...(seek ? { skill: seek } : {}),
       });
     } else if (action.type === 'invite') {
-      socket.emit('invite_create', { timeControl: prefs.timeControl, voice });
+      socket.emit('invite_create', { timeControl: prefs.timeControl, voice, micLive: true });
     } else {
       setWaitKind('join');
       setPhase('queue');
-      socket.emit('invite_join', { code: action.code, voice });
+      socket.emit('invite_join', { code: action.code, voice, micLive: true });
     }
   }
 
   function begin(action: Action) {
+    if (!trackIsLive(localStreamRef.current)) {
+      setPendingPlay(action);
+      void readMicPermission();
+      return;
+    }
     sendAction(action);
   }
   beginRef.current = begin;
+
+  function onMic(live: boolean) {
+    const playing = Boolean(gameRef.current && !gameRef.current.result);
+    if (micLiveRef.current !== live) {
+      const had = micLiveRef.current === true;
+      micLiveRef.current = live;
+      if (live || had || playing) socketRef.current?.emit('voice_state', { micLive: live, muted: live ? mutedRef.current : false });
+    }
+    if (live) {
+      setRestoreUntil(null);
+      setMicBlock(null);
+      return;
+    }
+    setMuteLeft(null);
+    mutedRef.current = false;
+    setMuted(false);
+    if (playing) {
+      setRestoreUntil((current) => current ?? Date.now() + MIC_RESTORE_MS);
+      return;
+    }
+    if (phaseRef.current === 'queue') socketRef.current?.emit('leave_queue');
+    if (phaseRef.current === 'invite') socketRef.current?.emit('invite_cancel');
+    const again: Action | null =
+      phaseRef.current === 'queue' ? { type: 'queue' } : phaseRef.current === 'invite' ? { type: 'invite' } : null;
+    if (again) setPendingPlay(again);
+    if (phaseRef.current === 'queue' || phaseRef.current === 'invite') setPhase('lobby');
+  }
+  loseMicRef.current = () => onMic(false);
 
   function applyFreeClips(unlimited: boolean, left: number | null) {
     if (unlimited) {
@@ -553,6 +605,15 @@ export function App() {
         setPhase('lobby');
         return;
       }
+      if (payload?.code === 'mic_required') {
+        if (gameRef.current && !gameRef.current.result) {
+          setRestoreUntil((current) => current ?? Date.now() + MIC_RESTORE_MS);
+          return;
+        }
+        setPhase((current) => (current === 'queue' || current === 'invite' ? 'lobby' : current));
+        setPendingPlay((current) => current ?? { type: 'queue' });
+        return;
+      }
       setToast(known ? t(known) : payload?.message || t('toast.generic'));
       const back = payload?.code === 'invite_missing' || payload?.code === 'invite_self' || payload?.code === 'invite_busy' || payload?.code === 'bad_time';
       if (back) setPhase((current) => (current === 'queue' || current === 'invite' ? 'lobby' : current));
@@ -595,47 +656,64 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (muteLeft == null) return;
+    if (muteLeft <= 0) {
+      setMute(false);
+      return;
+    }
+    const id = window.setTimeout(() => setMuteLeft((value) => (value == null ? null : value - 1)), 1000);
+    return () => window.clearTimeout(id);
+  }, [muteLeft]);
+
+  useEffect(() => {
+    if (restoreUntil == null) return;
+    const id = window.setInterval(() => setClockNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [restoreUntil]);
+
+  function readMicPermission() {
     const available = micAvailable();
     if (!available.ok) {
       setMicBlock(available.reason === 'mic.https' ? 'insecure' : 'missing');
       return;
     }
-    let stop = false;
     void navigator.permissions
       ?.query({ name: 'microphone' as PermissionName })
       .then((status) => {
-        if (stop) return;
         if (status.state === 'denied') setMicBlock('denied');
-        status.onchange = () => {
-          setMicBlock((current) => {
-            if (status.state === 'denied') return 'denied';
-            return current === 'denied' ? null : current;
-          });
-        };
       })
       .catch(() => undefined);
-    return () => {
-      stop = true;
-    };
-  }, []);
+  }
 
-  async function turnOnMic() {
-    const stream = localStreamRef.current;
-    const usable = stream?.getAudioTracks().some((track) => track.readyState === 'live') ?? false;
-    if (usable && stream) {
-      for (const track of stream.getAudioTracks()) track.enabled = true;
-      mutedRef.current = false;
-      setMuted(false);
-      prefsRef.current = { ...prefsRef.current, voice: 'voice' };
-      setVoiceMode('voice');
-      savePrefs({ ...prefsRef.current });
-      voiceRef.current?.setMuted(false);
-      voiceRef.current?.attachLocalStream(stream);
-      socketRef.current?.emit('voice_state', { muted: false, mode: 'voice' });
-      setGame((current) => (current ? { ...current, yourVoice: 'voice' } : current));
-      setMicBlock(null);
-      return;
+  function watchStream(next: MediaStream) {
+    const previous = localStreamRef.current;
+    micEpoch.current += 1;
+    const epoch = micEpoch.current;
+    localStreamRef.current = next;
+    setLocalStream(next);
+    for (const track of next.getAudioTracks()) {
+      track.addEventListener('ended', () => {
+        if (micEpoch.current !== epoch) return;
+        if (!trackIsLive(localStreamRef.current)) loseMicRef.current();
+      });
     }
+    if (previous && previous !== next) {
+      for (const track of previous.getAudioTracks()) track.stop();
+    }
+  }
+
+  function setMute(next: boolean) {
+    if (next && !trackIsLive(localStreamRef.current)) return;
+    mutedRef.current = next;
+    setMuted(next);
+    setMuteLeft(next ? MUTE_LIMIT_SECONDS : null);
+    voiceRef.current?.setMuted(next);
+    if (trackIsLive(localStreamRef.current)) {
+      socketRef.current?.emit('voice_state', { muted: next, micLive: true });
+    }
+  }
+
+  async function allowMic() {
     const available = micAvailable();
     if (!available.ok) {
       setMicBlock(available.reason === 'mic.https' ? 'insecure' : 'missing');
@@ -647,17 +725,23 @@ export function App() {
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: false,
       });
-      localStreamRef.current = next;
-      setLocalStream(next);
+      if (!trackIsLive(next)) {
+        setMicBlock('missing');
+        return;
+      }
+      watchStream(next);
       mutedRef.current = false;
       setMuted(false);
+      setMuteLeft(null);
       prefsRef.current = { ...prefsRef.current, voice: 'voice' };
-      setVoiceMode('voice');
       savePrefs({ ...prefsRef.current });
-      setMicBlock(null);
+      voiceRef.current?.setMuted(false);
       voiceRef.current?.attachLocalStream(next);
-      socketRef.current?.emit('voice_state', { muted: false, mode: 'voice' });
+      onMic(true);
       setGame((current) => (current ? { ...current, yourVoice: 'voice' } : current));
+      const pending = pendingPlay;
+      setPendingPlay(null);
+      if (pending && phaseRef.current !== 'game') sendAction(pending);
     } catch (error) {
       const key = friendlyMicError(error);
       if (key === 'mic.blocked') setMicBlock('denied');
@@ -722,14 +806,14 @@ export function App() {
     });
   }
 
-  const micKind = bannerKind({ stream: localStream, muted, voice: voiceMode, block: micBlock });
   const oppMicOff = phase === 'game' && game ? opponentMicOff(game.opponentVoice, opponentMuted) : false;
+  const restoreSeconds = restoreUntil == null ? null : Math.max(0, Math.ceil((restoreUntil - clockNow) / 1000));
   const displayFen = optimistic?.fen ?? game?.fen ?? '';
   const displayTurn = optimistic && game ? opposite(game.turn) : (game?.turn ?? 'w');
   const lastMove = optimistic ? { from: optimistic.from, to: optimistic.to } : (game?.lastMove ?? null);
 
   return (
-    <MicUiProvider kind={micKind} opponentOff={oppMicOff} turnOn={() => void turnOnMic()}>
+    <MicUiProvider kind={null} opponentOff={oppMicOff} turnOn={() => undefined}>
     <div className="app" onPointerDown={() => void unlockAudio()}>
       {showAge ? (
         <AgeGate
@@ -754,18 +838,12 @@ export function App() {
           nickname={nickname}
           streak={streak}
           timeControl={timeControl}
-          voice={voiceMode}
           soundOn={soundOn}
           theme={boardTheme}
           onTime={(id) => {
             prefsRef.current.timeControl = id;
             setTimeControl(id);
-            savePrefs({ ...prefsRef.current });
-          }}
-          onVoice={(mode) => {
-            prefsRef.current.voice = mode;
-            setVoiceMode(mode);
-            savePrefs({ ...prefsRef.current });
+            savePrefs({ ...prefsRef.current, voice: 'voice' });
           }}
           pieceSet={pieceSet}
           badge={badge}
@@ -840,9 +918,14 @@ export function App() {
                   setSkill(next);
                   saveSkill(next);
                   setSkillWait(null);
+                  if (!trackIsLive(localStreamRef.current)) {
+                    setPendingPlay({ type: 'queue' });
+                    return;
+                  }
                   socketRef.current?.emit('queue', {
                     timeControl: prefsRef.current.timeControl,
-                    voice: voiceForMatch(prefsRef.current.voice, micIsLive(localStreamRef.current, mutedRef.current)),
+                    voice: 'voice',
+                    micLive: true,
                   });
                 }
               : undefined
@@ -873,6 +956,10 @@ export function App() {
           voiceLabel={voiceLabel(voicePhase, game)}
           needsTap={needsTap}
           muted={muted}
+          muteLeft={muteLeft}
+          restoreSeconds={restoreSeconds}
+          restoreBlock={micBlock}
+          onRestoreMic={() => void allowMic()}
           opponentMuted={opponentMuted}
           speakingYou={speakingYou}
           speakingOpp={speakingOpp}
@@ -893,19 +980,25 @@ export function App() {
             premoveRef.current = null;
             setPremove(null);
           }}
-          onMute={() => {
-            const next = !mutedRef.current;
-            mutedRef.current = next;
-            setMuted(next);
-            voiceRef.current?.setMuted(next);
-            socketRef.current?.emit('voice_state', { muted: next });
+          onMute={() => setMute(!mutedRef.current)}
+          onNext={() => {
+            if (!trackIsLive(localStreamRef.current)) {
+              setRestoreUntil((current) => current ?? Date.now() + MIC_RESTORE_MS);
+              return;
+            }
+            socketRef.current?.emit('next');
           }}
-          onNext={() => socketRef.current?.emit('next')}
           onResign={() => socketRef.current?.emit('resign')}
           onDraw={() => socketRef.current?.emit('offer_draw')}
           onAcceptDraw={() => socketRef.current?.emit('respond_draw', { accept: true })}
           onDeclineDraw={() => socketRef.current?.emit('respond_draw', { accept: false })}
-          onRematch={() => socketRef.current?.emit('rematch')}
+          onRematch={() => {
+            if (!trackIsLive(localStreamRef.current)) {
+              setRestoreUntil((current) => current ?? Date.now() + MIC_RESTORE_MS);
+              return;
+            }
+            socketRef.current?.emit('rematch');
+          }}
           onReaction={(emoji) => socketRef.current?.emit('reaction', { emoji })}
           onRetryVoice={() => {
             const current = gameRef.current;
@@ -954,6 +1047,16 @@ export function App() {
         />
       ) : null}
       {upgrade ? <PlusOffer reason={upgrade} status={plus} onClose={() => setUpgrade(null)} /> : null}
+      {pendingPlay && phase !== 'game' ? (
+        <MicGate
+          block={micBlock}
+          onAllow={() => void allowMic()}
+          onBack={() => {
+            setPendingPlay(null);
+            setMicBlock(null);
+          }}
+        />
+      ) : null}
       {toast ? (
         <div className="toast" data-testid="toast" role="status">
           {toast}

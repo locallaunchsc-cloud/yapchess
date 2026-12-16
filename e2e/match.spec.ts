@@ -60,10 +60,19 @@ async function ready(page: Page) {
 }
 
 async function queueUp(page: Page) {
-  await page.getByTestId('enable-mic').click();
-  await expect(page.getByTestId('mic-banner')).toBeHidden();
   await page.getByTestId('find-match').click();
+  await expect(page.getByTestId('mic-gate')).toBeVisible();
+  await expect(page.getByTestId('enable-mic')).toHaveText('Allow');
+  await page.getByTestId('enable-mic').click();
+  await expect(page.getByTestId('mic-gate')).toBeHidden();
   await expect(page.getByTestId('queue-screen').or(page.getByTestId('board'))).toBeVisible();
+}
+
+async function passGate(page: Page) {
+  const gate = page.getByTestId('mic-gate');
+  await gate.waitFor({ timeout: 15_000 });
+  await page.getByTestId('enable-mic').click();
+  await expect(gate).toBeHidden();
 }
 
 function colorOf(page: Page) {
@@ -241,6 +250,9 @@ test('two strangers play a voiced game', async ({ browser }, info) => {
   const fen = await white.getByTestId('board').getAttribute('data-fen');
   await white.reload();
   await expect(white.getByTestId('board')).toBeVisible({ timeout: 15_000 });
+  await expect(white.getByTestId('mic-restore')).toBeVisible();
+  await white.getByTestId('mic-restore-allow').click();
+  await expect(white.getByTestId('mic-restore')).toBeHidden();
   await expect(white.getByTestId('board')).toHaveAttribute('data-fen', fen ?? '');
 
   await expect.poll(() => white.evaluate(() => Boolean(window.__yap))).toBe(true);
@@ -282,6 +294,8 @@ test('two strangers play a voiced game', async ({ browser }, info) => {
 test('an invite link seats one friend', async ({ browser }) => {
   const hostContext = await browser.newContext();
   const guestContext = await browser.newContext();
+  await installMic(hostContext, false);
+  await installMic(guestContext, false);
   await listenOnly(hostContext);
   await listenOnly(guestContext);
   const host = await hostContext.newPage();
@@ -289,18 +303,20 @@ test('an invite link seats one friend', async ({ browser }) => {
   await expect(host.getByTestId('lobby')).toBeVisible();
   await host.getByTestId('tc-1').click();
   await host.getByTestId('invite-friend').click();
+  await passGate(host);
   await expect(host.getByTestId('invite-code')).toHaveText(/^[A-Z0-9]{6}$/);
   const code = (await host.getByTestId('invite-code').innerText()).trim();
 
   const guest = await guestContext.newPage();
   await guest.goto(`/?play=${code}`);
+  await passGate(guest);
   await expect(host.getByTestId('board')).toBeVisible({ timeout: 20_000 });
   await expect(guest.getByTestId('board')).toBeVisible({ timeout: 20_000 });
   await expect(host.getByTestId('board')).toHaveAttribute('data-fen', /w KQkq/);
   await expect(host.getByText('1+0')).toBeVisible();
   const colors = [await colorOf(host), await colorOf(guest)].sort();
   expect(colors).toEqual(['b', 'w']);
-  await expect(host.getByTestId('voice-status')).toHaveText(/Listen only|Connecting|Live|Failed/);
+  await expect(host.getByTestId('voice-status')).toHaveText(/Connecting|Live|Failed/);
 
   await hostContext.close();
   await guestContext.close();
@@ -310,6 +326,8 @@ test('a board theme updates the squares and survives reload', async ({ browser }
   const shots = info.project.name === 'chromium';
   const contextA = await browser.newContext();
   const contextB = await browser.newContext();
+  await installMic(contextA, false);
+  await installMic(contextB, false);
   await listenOnly(contextA);
   await listenOnly(contextB);
   const pageA = await contextA.newPage();
@@ -333,6 +351,8 @@ test('a board theme updates the squares and survives reload', async ({ browser }
 
   await pageA.getByTestId('find-match').click();
   await pageB.getByTestId('find-match').click();
+  await passGate(pageA);
+  await passGate(pageB);
   await expect(pageA.getByTestId('board')).toBeVisible({ timeout: 20_000 });
   await expect(pageB.getByTestId('board')).toBeVisible({ timeout: 20_000 });
   const white = (await colorOf(pageA)) === 'w' ? pageA : pageB;

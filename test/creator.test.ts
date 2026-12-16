@@ -81,8 +81,8 @@ describe('creator codes', () => {
     const black = lobby.hello('sock-b', { nickname: 'Bea', anon: 'player-bbbbbbbb', ref: 'nope' }).session;
     expect(book.snapshot()[0]?.visits).toBe(1);
     expect(book.snapshot()[0]?.players).toBe(1);
-    lobby.queue(white.id, '5', 'listen');
-    lobby.queue(black.id, '5', 'listen');
+    lobby.queue(white.id, '5', 'voice');
+    lobby.queue(black.id, '5', 'voice');
     expect(book.snapshot()[0]?.games).toBe(1);
   });
 

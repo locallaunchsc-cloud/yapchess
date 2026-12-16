@@ -10,7 +10,22 @@ async function listenOnly(context: BrowserContext) {
   await context.addInitScript(() => {
     localStorage.setItem('yapchess-ack', '1');
     localStorage.setItem('yapchess-intro', '1');
-    localStorage.setItem('yapchess-prefs', JSON.stringify({ timeControl: '5', voice: 'listen' }));
+    localStorage.setItem('yapchess-prefs', JSON.stringify({ timeControl: '5', voice: 'voice' }));
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
+    const dest = ctx.createMediaStreamDestination();
+    const osc = ctx.createOscillator();
+    osc.connect(dest);
+    let started = false;
+    const fake = async () => {
+      if (!started) {
+        osc.start();
+        started = true;
+      }
+      return dest.stream.clone();
+    };
+    const media = navigator.mediaDevices;
+    if (media) media.getUserMedia = fake;
   });
 }
 
@@ -25,6 +40,8 @@ async function pair(browser: import('@playwright/test').Browser) {
   await pageB.goto('/');
   await pageA.getByTestId('find-match').click();
   await pageB.getByTestId('find-match').click();
+  await pageA.getByTestId('enable-mic').click();
+  await pageB.getByTestId('enable-mic').click();
   await expect(pageA.getByTestId('board')).toBeVisible({ timeout: 20_000 });
   await expect(pageB.getByTestId('board')).toBeVisible({ timeout: 20_000 });
   const colorA = await pageA.getByTestId('board').getAttribute('data-your-color');

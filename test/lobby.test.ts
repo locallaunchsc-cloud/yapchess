@@ -19,8 +19,8 @@ function pair(partial: Parameters<typeof createTestLobby>[0] = {}) {
   const ctx = createTestLobby(partial);
   const white = ctx.lobby.hello('sock-a', { nickname: 'Ada' }).session;
   const black = ctx.lobby.hello('sock-b', { nickname: 'Bea' }).session;
-  ctx.lobby.queue(white.id, '5', 'listen');
-  ctx.lobby.queue(black.id, '5', 'listen');
+  ctx.lobby.queue(white.id, '5', 'voice');
+  ctx.lobby.queue(black.id, '5', 'voice');
   return { ...ctx, white, black };
 }
 
@@ -31,7 +31,7 @@ describe('matchmaking', () => {
     for (let i = 0; i < 101; i += 1) {
       ids.push(lobby.hello(`sock-${i}`, { nickname: `P${i}` }).session.id);
     }
-    for (const id of ids) lobby.queue(id, '5', 'listen');
+    for (const id of ids) lobby.queue(id, '5', 'voice');
     expect(lobby.stats()).toMatchObject({ gamesInProgress: 50, queue: 1, playersOnline: 101 });
     expect(lobby.invariants()).toEqual([]);
     const counts = new Map<string, number>();
@@ -60,7 +60,7 @@ describe('matchmaking', () => {
   it('drops disconnected players from the queue and does not rematch blocks', () => {
     const { lobby } = createTestLobby();
     const alone = lobby.hello('alone', { nickname: 'Solo' }).session;
-    lobby.queue(alone.id, '5', 'listen');
+    lobby.queue(alone.id, '5', 'voice');
     lobby.disconnect('alone');
     expect(lobby.stats().queue).toBe(0);
     expect(lobby.invariants()).toEqual([]);
@@ -68,12 +68,12 @@ describe('matchmaking', () => {
     const { lobby: room, white, black, events } = pair();
     room.block(white.id);
     room.resign(white.id);
-    room.queue(white.id, '5', 'listen');
-    room.queue(black.id, '5', 'listen');
+    room.queue(white.id, '5', 'voice');
+    room.queue(black.id, '5', 'voice');
     expect(room.inspect(white.id)).toBeNull();
     expect(room.stats().queue).toBe(2);
     const third = room.hello('sock-c', { nickname: 'Cy' }).session;
-    room.queue(third.id, '5', 'listen');
+    room.queue(third.id, '5', 'voice');
     expect(room.inspect(white.id)?.id).toBe(room.inspect(third.id)?.id);
     expect(room.inspect(black.id)).toBeNull();
     expect(room.invariants()).toEqual([]);
@@ -83,10 +83,10 @@ describe('matchmaking', () => {
   it('matches the same time control first and falls back to the shorter clock', () => {
     const { lobby, clock } = createTestLobby({ flexWaitMs: 8_000 });
     const quick = lobby.hello('q', { nickname: 'Quick' }).session;
-    lobby.queue(quick.id, '1', 'listen');
+    lobby.queue(quick.id, '1', 'voice');
     clock.advance(8_000);
     const alsoQuick = lobby.hello('q2', { nickname: 'Also' }).session;
-    lobby.queue(alsoQuick.id, '1', 'listen');
+    lobby.queue(alsoQuick.id, '1', 'voice');
     expect(lobby.inspect(quick.id)?.timeControl).toBe('1');
     expect(lobby.inspect(quick.id)?.blackId).toBe(alsoQuick.id);
 
@@ -95,7 +95,7 @@ describe('matchmaking', () => {
     const b = flex.hello('fb', { nickname: 'B' }).session;
     flex.queue(a.id, '1', 'voice');
     flexClock.advance(8_000);
-    flex.queue(b.id, '10', 'listen');
+    flex.queue(b.id, '10', 'voice');
     const game = flex.inspect(a.id);
     expect(game?.timeControl).toBe('1');
     expect(game?.blackId).toBe(b.id);
@@ -110,7 +110,7 @@ describe('matchmaking', () => {
     const matchesAfterSkip = eventsOf(events, white.id, 'matched').length;
     expect(matchesAfterSkip).toBe(1);
     const partner = lobby.hello('sock-c', { nickname: 'Cy' }).session;
-    lobby.queue(partner.id, '5', 'listen');
+    lobby.queue(partner.id, '5', 'voice');
     expect(lobby.inspect(white.id)?.result).toBeNull();
     const before = lobby.inspect(white.id)?.fen;
     lobby.next(white.id);
@@ -126,14 +126,14 @@ describe('matchmaking', () => {
     lobby.grantPlus(host.id);
     lobby.grantPlus(friend.id);
     lobby.queue(host.id, '10', 'voice');
-    lobby.createInvite(host.id);
+    lobby.createInvite(host.id, { micLive: true });
     expect(lobby.stats().queue).toBe(0);
     const invite = eventsOf(events, host.id, 'invite').at(-1);
     const code = String(invite?.payload.code);
     expect(code).toMatch(/^[A-Z0-9]{6}$/);
-    lobby.joinInvite(host.id, { code, voice: 'voice' });
+    lobby.joinInvite(host.id, { code, micLive: true });
     expect(eventsOf(events, host.id, 'error').some((entry) => entry.payload.code === 'invite_self')).toBe(true);
-    lobby.joinInvite(friend.id, { code, voice: 'listen' });
+    lobby.joinInvite(friend.id, { code, voice: 'voice', micLive: true });
     const game = lobby.inspect(host.id);
     expect(game?.mode).toBe('invite');
     expect(game?.timeControl).toBe('10');
@@ -232,8 +232,8 @@ describe('matchmaking', () => {
     );
     const white = lobby.hello('sock-a', { nickname: 'Ada' }).session;
     const black = lobby.hello('sock-b', { nickname: 'Bea' }).session;
-    lobby.queue(white.id, '5', 'listen');
-    lobby.queue(black.id, '5', 'listen');
+    lobby.queue(white.id, '5', 'voice');
+    lobby.queue(black.id, '5', 'voice');
     expect(eventsOf(events, white.id, 'matched')).toHaveLength(0);
     await settle();
 
@@ -283,8 +283,8 @@ describe('matchmaking', () => {
     );
     const white = lobby.hello('sock-a', { nickname: 'Ada' }).session;
     const black = lobby.hello('sock-b', { nickname: 'Bea' }).session;
-    lobby.queue(white.id, '5', 'listen');
-    lobby.queue(black.id, '5', 'listen');
+    lobby.queue(white.id, '5', 'voice');
+    lobby.queue(black.id, '5', 'voice');
     await settle();
     const ice = iceFrom(events, white.id);
     expect(ice).toContainEqual({
@@ -318,8 +318,8 @@ describe('matchmaking', () => {
     );
     const white = lobby.hello('sock-a', { nickname: 'Ada' }).session;
     const black = lobby.hello('sock-b', { nickname: 'Bea' }).session;
-    lobby.queue(white.id, '5', 'listen');
-    lobby.queue(black.id, '5', 'listen');
+    lobby.queue(white.id, '5', 'voice');
+    lobby.queue(black.id, '5', 'voice');
     lobby.resign(white.id);
     expect(revoked).toEqual([]);
     expect(eventsOf(events, white.id, 'matched')).toHaveLength(0);
@@ -364,16 +364,16 @@ describe('matchmaking', () => {
     const other = lobby.hello('other', { nickname: 'Other' }).session;
     lobby.grantPlus(rated.id);
     lobby.grantPlus(other.id);
-    lobby.queue(rated.id, '5', 'listen', { rating: 1500, min: 1400, max: 1600 });
-    lobby.queue(casual.id, '5', 'listen');
+    lobby.queue(rated.id, '5', 'voice', { rating: 1500, min: 1400, max: 1600 });
+    lobby.queue(casual.id, '5', 'voice');
     expect(lobby.inspect(rated.id)).toBeNull();
     expect(lobby.inspect(casual.id)).toBeNull();
-    lobby.queue(other.id, '5', 'listen', { rating: 2100, min: 1900, max: 2300 });
+    lobby.queue(other.id, '5', 'voice', { rating: 2100, min: 1900, max: 2300 });
     expect(lobby.inspect(rated.id)).toBeNull();
     expect(lobby.inspect(other.id)).toBeNull();
     const close = lobby.hello('close', { nickname: 'Close' }).session;
     lobby.grantPlus(close.id);
-    lobby.queue(close.id, '5', 'listen', { rating: 1550, min: 1200, max: 1700 });
+    lobby.queue(close.id, '5', 'voice', { rating: 1550, min: 1200, max: 1700 });
     expect(lobby.inspect(rated.id)?.whiteId).toBe(rated.id);
     expect(lobby.inspect(close.id)?.blackId).toBe(close.id);
     expect(lobby.inspect(casual.id)).toBeNull();
@@ -389,9 +389,9 @@ describe('matchmaking', () => {
     lobby.grantPlus(host.id);
     lobby.grantPlus(friend.id);
     lobby.grantPlus(next.id);
-    lobby.createInvite(host.id, { timeControl: '5', voice: 'listen' });
+    lobby.createInvite(host.id, { timeControl: '5', voice: 'voice', micLive: true });
     const code = String(eventsOf(events, host.id, 'invite').at(-1)?.payload.code);
-    lobby.joinInvite(friend.id, { code, voice: 'listen' });
+    lobby.joinInvite(friend.id, { code, voice: 'voice', micLive: true });
     const first = eventsOf(events, host.id, 'matched').at(-1)?.payload.game as { roomCode?: string };
     expect(first.roomCode).toBe(code);
     lobby.resign(host.id);
@@ -402,10 +402,10 @@ describe('matchmaking', () => {
     expect(again?.mode).toBe('invite');
     const rematch = eventsOf(events, host.id, 'matched').at(-1)?.payload.game as { roomCode?: string };
     expect(rematch.roomCode).toBe(code);
-    lobby.joinInvite(next.id, { code, voice: 'listen' });
+    lobby.joinInvite(next.id, { code, voice: 'voice', micLive: true });
     expect(eventsOf(events, next.id, 'error').some((entry) => entry.payload.code === 'invite_busy')).toBe(true);
     lobby.next(friend.id);
-    lobby.joinInvite(next.id, { code, voice: 'listen' });
+    lobby.joinInvite(next.id, { code, voice: 'voice', micLive: true });
     expect(lobby.inspect(host.id)?.mode).toBe('invite');
     expect(lobby.inspect(next.id)?.blackId).toBe(next.id);
     expect(lobby.invariants()).toEqual([]);
@@ -443,7 +443,7 @@ describe('matchmaking', () => {
   it('keeps skill and rooms behind YapChess+', () => {
     const { lobby, events } = createTestLobby();
     const host = lobby.hello('host', { nickname: 'Host' }).session;
-    lobby.queue(host.id, '5', 'listen', { rating: 1500, min: 1400, max: 1600 });
+    lobby.queue(host.id, '5', 'voice', { rating: 1500, min: 1400, max: 1600 });
     expect(eventsOf(events, host.id, 'error').some((entry) => entry.payload.code === 'plus')).toBe(true);
     expect(lobby.stats().queue).toBe(0);
     lobby.createInvite(host.id);
@@ -459,8 +459,8 @@ describe('matchmaking', () => {
     const host = lobby.hello('h', { nickname: 'Host', anon, clipsUsed: 1 }).session;
     const guest = lobby.hello('g', { nickname: 'Guest', anon: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' }).session;
     expect(eventsOf(events, host.id, 'session').at(-1)?.payload.freeClipsLeft).toBe(1);
-    lobby.queue(host.id, '5', 'listen');
-    lobby.queue(guest.id, '5', 'listen');
+    lobby.queue(host.id, '5', 'voice');
+    lobby.queue(guest.id, '5', 'voice');
     lobby.setClips(host.id, { on: true });
     const seen = eventsOf(events, guest.id, 'state').at(-1)?.payload.game as { opponentClips?: boolean };
     expect(seen.opponentClips).toBe(true);
@@ -484,5 +484,49 @@ describe('matchmaking', () => {
     const again = lobby.hello('s2', { playerId: first.id, token: 'nope', nickname: 'Ada' });
     expect(again.expired).toBe(true);
     expect(again.session.id).not.toBe(first.id);
+  });
+});
+
+describe('required microphone', () => {
+  it('does not match a player who has not reported a live mic', () => {
+    const { lobby, events } = createTestLobby();
+    const quiet = lobby.hello('quiet', { nickname: 'Quiet' }).session;
+    const loud = lobby.hello('loud', { nickname: 'Loud' }).session;
+    lobby.queue(quiet.id, '5', 'listen');
+    lobby.queue(loud.id, '5', 'voice');
+    expect(lobby.stats()).toMatchObject({ gamesInProgress: 0, queue: 1 });
+    expect(eventsOf(events, quiet.id, 'error').at(-1)?.payload).toMatchObject({ code: 'mic_required' });
+    expect(lobby.inspect(loud.id)).toBeNull();
+  });
+
+  it('refuses a private room until both players report a live mic', () => {
+    const { lobby, events } = createTestLobby();
+    const host = lobby.hello('host', { nickname: 'Host' }).session;
+    const friend = lobby.hello('friend', { nickname: 'Friend' }).session;
+    lobby.grantPlus(host.id);
+    lobby.grantPlus(friend.id);
+    lobby.createInvite(host.id, { timeControl: '5' });
+    expect(eventsOf(events, host.id, 'invite')).toHaveLength(0);
+    expect(eventsOf(events, host.id, 'error').at(-1)?.payload).toMatchObject({ code: 'mic_required' });
+    lobby.createInvite(host.id, { timeControl: '5', micLive: true });
+    const code = String(eventsOf(events, host.id, 'invite').at(-1)?.payload.code);
+    lobby.joinInvite(friend.id, { code });
+    expect(lobby.inspect(host.id)).toBeNull();
+    lobby.joinInvite(friend.id, { code, micLive: true });
+    expect(lobby.inspect(host.id)?.mode).toBe('invite');
+  });
+
+  it('abandons the game 30 seconds after the mic drops, and keeps it if the mic returns', () => {
+    const { lobby, clock, white } = pair();
+    expect(lobby.inspect(white.id)?.result).toBeNull();
+    lobby.reportMic(white.id, false);
+    clock.advance(29_000);
+    expect(lobby.inspect(white.id)?.result).toBeNull();
+    lobby.reportMic(white.id, true);
+    clock.advance(30_000);
+    expect(lobby.inspect(white.id)?.result).toBeNull();
+    lobby.reportMic(white.id, false);
+    clock.advance(30_000);
+    expect(lobby.inspect(white.id)?.result).toEqual({ winner: null, reason: 'abandoned' });
   });
 });

@@ -6,7 +6,7 @@ import { Server } from 'socket.io';
 import { fillIndexHtml } from '../shared/html-locale';
 import { LANG_STORAGE_KEY, localeFromHints, readCookie } from '../shared/i18n';
 import { isTimeControl } from '../shared/time';
-import type { MoveAck, TimeControlId, VoiceMode } from '../shared/types';
+import type { MoveAck, TimeControlId } from '../shared/types';
 import { loadConfig, turnConfigured, turnMode, type AppConfig } from './config';
 import { ClipAllowance } from './clip-allowance';
 import { Lobby } from './lobby';
@@ -343,8 +343,11 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, config: AppConfig, b
           socket.emit('error', { code: 'bad_time', key: 'error.badTime', message: 'Pick 1, 3, 5, or 10 minutes.' });
           return;
         }
-        const voice: VoiceMode = body.voice === 'listen' ? 'listen' : 'voice';
-        lobby.queue(playerId as string, body.timeControl as TimeControlId, voice, body.skill);
+        if (body.micLive !== true) {
+          lobby.refuseMic(playerId as string);
+          return;
+        }
+        lobby.queue(playerId as string, body.timeControl as TimeControlId, 'voice', body.skill);
       }),
     );
     socket.on('leave_queue', () => guard(() => lobby.leaveQueue(playerId as string)));
