@@ -30,7 +30,7 @@ export function Board({
   premove,
   inCheck,
   status,
-  pieceSet = 'yap',
+  pieceSet = 'cburnett',
   coach = null,
   onMove,
 }: Props) {
@@ -181,6 +181,7 @@ export function Board({
         data-your-color={yourColor}
         data-turn={turn}
         data-status={status}
+        data-piece-set={pieceSet}
       >
         {ranks.split('').map((rank) =>
           files.split('').map((file) => {

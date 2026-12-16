@@ -10,4 +10,6 @@ export const BRAND = {
   threadsUrl: 'https://www.threads.com/@hoodchessiq',
   bookTitle: 'How to Think Like a Chess Master',
   bookUrl: 'https://hoodchess.gumroad.com/l/chess-master',
+  pieceCredit: 'Cburnett pieces, GPL-2.0+',
+  pieceCreditUrl: 'https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces',
 } as const;

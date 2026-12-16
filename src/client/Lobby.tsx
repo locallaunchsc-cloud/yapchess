@@ -224,6 +224,9 @@ export function Lobby(props: Props) {
           <a href={BRAND.bookUrl} target="_blank" rel="noreferrer" data-testid="book-link">
             {BRAND.bookTitle}
           </a>
+          <a href={BRAND.pieceCreditUrl} target="_blank" rel="noreferrer" className="piece-credit" data-testid="piece-credit">
+            {BRAND.pieceCredit}
+          </a>
         </div>
       </section>
     </main>

@@ -1,10 +1,14 @@
 import type { Color } from '../shared/types';
+import { cburnettMarkup } from './cburnett-set';
 
 export const PIECE_SETS = [
+  { id: 'cburnett', name: 'Classic' },
   { id: 'yap', name: 'Yap' },
   { id: 'ink', name: 'Ink' },
   { id: 'letters', name: 'Letters' },
 ] as const;
+
+export const DEFAULT_PIECE_SET: PieceSetId = 'cburnett';
 
 export type PieceSetId = (typeof PIECE_SETS)[number]['id'];
 
@@ -17,9 +21,9 @@ export function isPieceSet(value: string | null | undefined): value is PieceSetI
 export function loadPieceSet(): PieceSetId {
   try {
     const saved = localStorage.getItem(PIECE_KEY);
-    return isPieceSet(saved) ? saved : 'yap';
+    return isPieceSet(saved) ? saved : DEFAULT_PIECE_SET;
   } catch {
-    return 'yap';
+    return DEFAULT_PIECE_SET;
   }
 }
 
@@ -33,7 +37,19 @@ export function savePieceSet(id: PieceSetId) {
 
 const LETTERS: Record<string, string> = { k: 'K', q: 'Q', r: 'R', b: 'B', n: 'N', p: 'P' };
 
-export function Piece({ color, type, set = 'yap' }: { color: Color; type: string; set?: PieceSetId }) {
+export function Piece({ color, type, set = DEFAULT_PIECE_SET }: { color: Color; type: string; set?: PieceSetId }) {
+  if (set === 'cburnett') {
+    return (
+      <svg
+        viewBox="0 0 45 45"
+        className="piece-svg cburnett"
+        aria-hidden="true"
+        focusable="false"
+        shapeRendering="geometricPrecision"
+        dangerouslySetInnerHTML={{ __html: cburnettMarkup(color, type) }}
+      />
+    );
+  }
   const stroke = color === 'w' ? '#24182f' : '#f7f1e8';
   const fill = set === 'ink' ? 'none' : color === 'w' ? '#fffaf3' : '#1a1224';
   if (set === 'letters') {

@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { readBoard } from './chess-ui';
 import { Piece, type PieceSetId } from './pieces';
 
-export function MiniBoard({ fen, className, pieceSet = 'yap' }: { fen: string; className?: string; pieceSet?: PieceSetId }) {
+export function MiniBoard({ fen, className, pieceSet = 'cburnett' }: { fen: string; className?: string; pieceSet?: PieceSetId }) {
   const pieces = useMemo(() => readBoard(fen), [fen]);
   const squares: string[] = [];
   for (const rank of '87654321') {
