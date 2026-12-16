@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Color } from '../shared/types';
+import { arrowPoints, squareCenter, toggleArrow, toggleMark, type Arrow } from './arrows';
 import { kingSquare, legalTargets, readBoard, sideFen } from './chess-ui';
 import { Piece } from './pieces';
 
@@ -32,14 +33,24 @@ export function Board({
   const pieces = useMemo(() => readBoard(fen), [fen]);
   const [selected, setSelected] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
+  const [marks, setMarks] = useState<string[]>([]);
+  const [arrows, setArrows] = useState<Arrow[]>([]);
+  const [draft, setDraft] = useState<Arrow | null>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const onMoveRef = useRef(onMove);
   const stopDrag = useRef<(() => void) | null>(null);
+  const stopDraw = useRef<(() => void) | null>(null);
   onMoveRef.current = onMove;
 
-  useEffect(() => () => stopDrag.current?.(), []);
+  useEffect(() => () => {
+    stopDrag.current?.();
+    stopDraw.current?.();
+  }, []);
   useEffect(() => {
     setSelected(null);
+    setMarks([]);
+    setArrows([]);
+    setDraft(null);
   }, [fen, yourColor]);
 
   const ourTurn = turn === yourColor;
@@ -53,6 +64,9 @@ export function Board({
   const ranks = orientation === 'w' ? '87654321' : '12345678';
   const checkSquare = inCheck ? kingSquare(fen, turn) : null;
   const dragPiece = dragging ? pieces.get(dragging) : undefined;
+  const drawn = draft && !arrows.some((arrow) => arrow.from === draft.from && arrow.to === draft.to)
+    ? [...arrows, draft]
+    : arrows;
 
   function finish(from: string, to: string) {
     if (from === to) return;
@@ -62,8 +76,48 @@ export function Board({
     setSelected(null);
   }
 
+  function squareAt(x: number, y: number) {
+    const hit = document.elementFromPoint(x, y);
+    return hit?.closest('[data-square]')?.getAttribute('data-square') ?? null;
+  }
+
+  function beginAnnotate(square: string, event: React.PointerEvent<HTMLButtonElement>) {
+    if (event.pointerType === 'touch') return;
+    const origin = { x: event.clientX, y: event.clientY };
+    const move = (pointer: PointerEvent) => {
+      const target = squareAt(pointer.clientX, pointer.clientY);
+      setDraft(target && target !== square ? { from: square, to: target } : null);
+    };
+    const up = (pointer: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      stopDraw.current = null;
+      setDraft(null);
+      const target = squareAt(pointer.clientX, pointer.clientY);
+      const distance = Math.hypot(pointer.clientX - origin.x, pointer.clientY - origin.y);
+      if (target && target !== square) setArrows((current) => toggleArrow(current, square, target));
+      else if (distance < 8 || target === square) setMarks((current) => toggleMark(current, square));
+    };
+    stopDraw.current?.();
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    stopDraw.current = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+  }
+
   function pointerDown(event: React.PointerEvent<HTMLButtonElement>, square: string) {
-    if (!interactive || event.button !== 0) return;
+    if (event.button === 2) {
+      event.preventDefault();
+      beginAnnotate(square, event);
+      return;
+    }
+    if (event.button !== 0) return;
+    setMarks([]);
+    setArrows([]);
+    setDraft(null);
+    if (!interactive) return;
     event.preventDefault();
     const piece = pieces.get(square);
     const mine = piece?.color === yourColor;
@@ -93,8 +147,7 @@ export function Board({
       setDragging(null);
       const distance = Math.hypot(pointer.clientX - origin.x, pointer.clientY - origin.y);
       if (distance < 8) return;
-      const hit = document.elementFromPoint(pointer.clientX, pointer.clientY);
-      const target = hit?.closest('[data-square]')?.getAttribute('data-square');
+      const target = squareAt(pointer.clientX, pointer.clientY);
       if (target) finish(square, target);
     };
     stopDrag.current?.();
@@ -112,56 +165,101 @@ export function Board({
   }
 
   return (
-    <div
-      className="board"
-      data-testid="board"
-      data-fen={fen}
-      data-orientation={orientation}
-      data-your-color={yourColor}
-      data-turn={turn}
-      data-status={status}
-    >
-      {ranks.split('').map((rank) =>
-        files.split('').map((file) => {
-          const square = `${file}${rank}`;
-          const piece = pieces.get(square);
-          const light = (file.charCodeAt(0) + Number(rank)) % 2 === 1;
-          const showRank = orientation === 'w' ? file === 'a' : file === 'h';
-          const showFile = orientation === 'w' ? rank === '1' : rank === '8';
-          const isTarget = targets.includes(square);
-          const classes = [
-            'sq',
-            light ? 'light' : 'dark',
-            lastMove?.from === square || lastMove?.to === square ? 'last' : '',
-            premove?.from === square || premove?.to === square ? 'pre' : '',
-            selected === square ? 'selected' : '',
-            isTarget ? 'target' : '',
-            isTarget && piece ? 'capture' : '',
-            checkSquare === square ? 'check' : '',
-            dragging === square ? 'dragging' : '',
-          ]
-            .filter(Boolean)
+    <div className="board-frame" onContextMenu={(event) => event.preventDefault()}>
+      <div
+        className="board"
+        data-testid="board"
+        data-fen={fen}
+        data-orientation={orientation}
+        data-your-color={yourColor}
+        data-turn={turn}
+        data-status={status}
+      >
+        {ranks.split('').map((rank) =>
+          files.split('').map((file) => {
+            const square = `${file}${rank}`;
+            const piece = pieces.get(square);
+            const light = (file.charCodeAt(0) + Number(rank)) % 2 === 1;
+            const showRank = orientation === 'w' ? file === 'a' : file === 'h';
+            const showFile = orientation === 'w' ? rank === '1' : rank === '8';
+            const isTarget = targets.includes(square);
+            const capture = Boolean(isTarget && piece);
+            const classes = [
+              'sq',
+              light ? 'light' : 'dark',
+              lastMove?.from === square || lastMove?.to === square ? 'last' : '',
+              premove?.from === square || premove?.to === square ? 'pre' : '',
+              selected === square ? 'selected' : '',
+              isTarget ? 'target' : '',
+              capture ? 'capture' : '',
+              checkSquare === square ? 'check' : '',
+              dragging === square ? 'dragging' : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+            return (
+              <button
+                key={square}
+                type="button"
+                className={classes}
+                data-testid={`square-${square}`}
+                data-square={square}
+                data-piece={piece ? `${piece.color}${piece.type}` : ''}
+                data-selected={selected === square ? '1' : '0'}
+                data-target={isTarget ? '1' : '0'}
+                data-capture={capture ? '1' : '0'}
+                aria-label={square}
+                onPointerDown={(event) => pointerDown(event, square)}
+              >
+                {showRank ? <span className="coord rank">{rank}</span> : null}
+                {showFile ? <span className="coord file">{file}</span> : null}
+                {piece ? <Piece color={piece.color} type={piece.type} /> : null}
+              </button>
+            );
+          }),
+        )}
+      </div>
+      <svg className="board-notes" viewBox="0 0 8 8" data-testid="board-notes" aria-hidden="true">
+        <defs>
+          <marker id="yap-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="3.2" markerHeight="3.2" orient="auto">
+            <path d="M1 1.2 11 6 1 10.8Z" fill="#d6ff4a" stroke="#24182f" strokeWidth="1" strokeLinejoin="round" />
+          </marker>
+        </defs>
+        {marks.map((square) => {
+          const center = squareCenter(square, orientation);
+          return (
+            <circle
+              key={square}
+              data-mark={square}
+              cx={center.x}
+              cy={center.y}
+              r="0.42"
+              fill="rgba(255, 77, 141, 0.34)"
+              stroke="#ff4d8d"
+              strokeWidth="0.07"
+            />
+          );
+        })}
+        {drawn.map((arrow) => {
+          const points = arrowPoints(arrow.from, arrow.to, orientation)
+            .map((point) => `${point.x},${point.y}`)
             .join(' ');
           return (
-            <button
-              key={square}
-              type="button"
-              className={classes}
-              data-testid={`square-${square}`}
-              data-square={square}
-              data-piece={piece ? `${piece.color}${piece.type}` : ''}
-              data-selected={selected === square ? '1' : '0'}
-              data-target={isTarget ? '1' : '0'}
-              aria-label={square}
-              onPointerDown={(event) => pointerDown(event, square)}
-            >
-              {showRank ? <span className="coord rank">{rank}</span> : null}
-              {showFile ? <span className="coord file">{file}</span> : null}
-              {piece ? <Piece color={piece.color} type={piece.type} /> : null}
-            </button>
+            <g key={`${arrow.from}${arrow.to}`} data-arrow={`${arrow.from}${arrow.to}`} data-from={arrow.from} data-to={arrow.to} data-points={points}>
+              <polyline points={points} fill="none" stroke="#24182f" strokeWidth="0.26" strokeLinejoin="round" strokeLinecap="round" />
+              <polyline
+                points={points}
+                fill="none"
+                stroke="#d6ff4a"
+                strokeWidth="0.15"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                markerEnd="url(#yap-arrow)"
+              />
+            </g>
           );
-        }),
-      )}
+        })}
+      </svg>
       {createPortal(
         <div ref={ghostRef} className={dragging ? 'drag-piece' : 'drag-piece off'} aria-hidden="true">
           {dragPiece ? <Piece color={dragPiece.color} type={dragPiece.type} /> : null}
