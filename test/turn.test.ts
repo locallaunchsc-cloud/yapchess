@@ -199,6 +199,30 @@ describe('turn http surface', () => {
       credential: 'static-turn-password',
     });
     expect(black.matched[0]?.iceServers).toEqual(white.matched[0]?.iceServers);
+
+    const offer = { description: { type: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\n' } };
+    const answer = { description: { type: 'answer', sdp: 'v=0\r\nanswer\r\n' } };
+    const candidates = Array.from({ length: 8 }, (_, index) => ({
+      candidate: {
+        candidate: `candidate:${index} 1 udp 2122260223 192.0.2.${index} ${40000 + index} typ host`,
+        sdpMid: '0',
+        sdpMLineIndex: 0,
+      },
+    }));
+    const blackSignals: unknown[] = [];
+    const whiteSignals: unknown[] = [];
+    const peerVoice: unknown[] = [];
+    black.socket.on('signal', (payload: unknown) => blackSignals.push(payload));
+    white.socket.on('signal', (payload: unknown) => whiteSignals.push(payload));
+    black.socket.on('peer_voice', (payload: unknown) => peerVoice.push(payload));
+    white.socket.emit('signal', offer);
+    for (const candidate of candidates) white.socket.emit('signal', candidate);
+    black.socket.emit('signal', answer);
+    white.socket.emit('voice_state', { muted: false, mode: 'voice' });
+    await waitFor(() => blackSignals.length === 9 && whiteSignals.length === 1 && peerVoice.length === 1);
+    expect(blackSignals).toEqual([offer, ...candidates]);
+    expect(whiteSignals).toEqual([answer]);
+    expect(peerVoice).toEqual([{ muted: false, mode: 'voice' }]);
   });
 
   it('reports metered mode without calling Metered or publishing the secret', async () => {

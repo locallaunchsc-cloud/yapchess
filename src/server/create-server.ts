@@ -44,6 +44,8 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
   const io = new Server(httpServer, {
     cors: { origin: true, credentials: true },
     maxHttpBufferSize: 1_000_000,
+    // zlib on every clock, move, and voice packet pegs the single CPU core.
+    perMessageDeflate: false,
   });
 
   const metrics = new DailyMetrics(() => Date.now(), path.join(process.cwd(), 'data', 'stats.json'));

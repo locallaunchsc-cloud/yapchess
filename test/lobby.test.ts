@@ -493,6 +493,38 @@ describe('matchmaking', () => {
     expect(eventsOf(events, player.id, 'no_game')).toHaveLength(1);
   });
 
+  it('forwards every SDP and ICE candidate immediately, and still relays the mic toggle', () => {
+    const { lobby, events, white, black } = pair();
+    const matched = eventsOf(events, white.id, 'matched').at(-1)?.payload;
+    expect(Array.isArray(matched?.iceServers)).toBe(true);
+    expect((matched?.iceServers as unknown[]).length).toBeGreaterThan(0);
+
+    const offer = { description: { type: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\n' } };
+    const answer = { description: { type: 'answer', sdp: 'v=0\r\nanswer\r\n' } };
+    const candidates = Array.from({ length: 16 }, (_, index) => ({
+      candidate: {
+        candidate: `candidate:${index} 1 udp 2122260223 192.0.2.${index} ${40000 + index} typ host`,
+        sdpMid: '0',
+        sdpMLineIndex: 0,
+      },
+    }));
+
+    lobby.signal(white.id, offer);
+    for (const candidate of candidates) lobby.signal(white.id, candidate);
+    lobby.signal(black.id, answer);
+    const toBlack = eventsOf(events, black.id, 'signal').map((entry) => entry.payload);
+    const toWhite = eventsOf(events, white.id, 'signal').map((entry) => entry.payload);
+    expect(toBlack).toEqual([offer, ...candidates]);
+    expect(toWhite).toEqual([answer]);
+
+    lobby.setMuted(white.id, { muted: true, mode: 'voice' });
+    lobby.setMuted(white.id, { muted: false, mode: 'listen' });
+    expect(eventsOf(events, black.id, 'peer_voice').map((entry) => entry.payload)).toEqual([
+      { muted: true, mode: 'voice' },
+      { muted: false, mode: 'listen' },
+    ]);
+  });
+
   it('stops seating new games while the process is draining', () => {
     const { lobby, events } = createTestLobby();
     lobby.pauseMatching();

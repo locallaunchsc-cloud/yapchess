@@ -41,6 +41,15 @@ export class GameRoom {
   private readonly appliedMoves = new Map<string, { san: string; flags: string; color: Color; ply: number; fen: string }>();
   /** Keeps a replaced test position ahead of the ply the clients already have. */
   private plyBase = 0;
+  /**
+   * Moves already played, in order. chess.js `history()` and `pgn()` undo the
+   * whole game and regenerate legal moves for every ply, so calling them on the
+   * clock (once a second per player) pegs the CPU as games get longer.
+   */
+  private readonly trail: HistoryMove[] = [];
+  private movetext = '';
+  private pgnMoveNumber = 1;
+  private pgnBlackFirst = false;
   roomCode: string | null = null;
   whiteClips = false;
   blackClips = false;
@@ -78,6 +87,7 @@ export class GameRoom {
     this.chess = new Chess();
     if (opts.fen) this.chess.load(opts.fen, { preserveHeaders: true });
     this.stampHeaders();
+    this.captureAnchor();
     this.evaluateEnd();
     if (this.result) this.clockRunning = false;
   }
@@ -256,6 +266,13 @@ export class GameRoom {
 
     this.lastMove = { from, to };
     this.drawOffer = null;
+    this.remember({
+      san: played.san,
+      from: played.from,
+      to: played.to,
+      color: played.color,
+      flags: played.flags,
+    });
     this.evaluateEnd();
     if (this.result) this.clockRunning = false;
     const ply = this.plyCount();
@@ -323,6 +340,9 @@ export class GameRoom {
       return false;
     }
     this.plyBase = nextBase;
+    this.trail.length = 0;
+    this.movetext = '';
+    this.captureAnchor();
     this.lastMove = null;
     this.appliedMoves.clear();
     this.result = null;
@@ -335,27 +355,88 @@ export class GameRoom {
     return true;
   }
 
+  /** SANs in play order. Safe to replay; does not walk chess.js history. */
+  sans(): string[] {
+    return this.trail.map((move) => move.san);
+  }
+
+  /** Ply, FEN, and side to move. Used by sync so a matching client does not rebuild the PGN. */
+  stamp(): { ply: number; fen: string; turn: Color } {
+    return { ply: this.plyCount(), fen: this.chess.fen(), turn: this.chess.turn() };
+  }
+
+  /** Clock broadcast. Deliberately skips history and PGN. */
+  clockAt(now: number): {
+    whiteMs: number;
+    blackMs: number;
+    clockRunning: boolean;
+    turn: Color;
+    ply: number;
+    fen: string;
+  } {
+    const clocks = this.clocks(now);
+    return { ...clocks, turn: this.chess.turn(), ply: this.plyCount(), fen: this.chess.fen() };
+  }
+
   private plyCount(): number {
-    return this.plyBase + this.chess.history().length;
+    return this.plyBase + this.trail.length;
+  }
+
+  private clocks(now: number): { whiteMs: number; blackMs: number; clockRunning: boolean } {
+    let whiteMs = this.whiteMs;
+    let blackMs = this.blackMs;
+    const clockRunning = this.clockRunning && !this.result;
+    if (clockRunning) {
+      const elapsed = Math.max(0, now - this.lastTick);
+      if (this.chess.turn() === 'w') whiteMs = Math.max(0, whiteMs - elapsed);
+      else blackMs = Math.max(0, blackMs - elapsed);
+    }
+    return { whiteMs, blackMs, clockRunning };
+  }
+
+  private captureAnchor() {
+    const parts = this.chess.fen().split(' ');
+    this.pgnBlackFirst = parts[1] === 'b';
+    const fullmove = Number(parts[5]);
+    this.pgnMoveNumber = Number.isInteger(fullmove) && fullmove > 0 ? fullmove : 1;
+  }
+
+  private remember(move: HistoryMove) {
+    this.trail.push(move);
+    const index = this.trail.length - 1;
+    if (move.color === 'b' && index === 0 && this.pgnBlackFirst) {
+      this.movetext = `${this.pgnMoveNumber}. ... ${move.san}`;
+      return;
+    }
+    if (move.color === 'w') {
+      const number = this.pgnBlackFirst
+        ? this.pgnMoveNumber + Math.floor((index + 1) / 2)
+        : this.pgnMoveNumber + Math.floor(index / 2);
+      this.movetext += `${this.movetext ? ' ' : ''}${number}. ${move.san}`;
+      return;
+    }
+    this.movetext += ` ${move.san}`;
+  }
+
+  private pgnText(): string {
+    const headers = this.chess.getHeaders();
+    const lines: string[] = [];
+    for (const key of Object.keys(headers)) {
+      const value = headers[key];
+      if (!value) continue;
+      lines.push(`[${key} "${value}"]`);
+    }
+    const result = headers.Result || '*';
+    const body = this.movetext ? `${this.movetext} ${result}` : ` ${result}`;
+    if (lines.length === 0) return body.trimStart();
+    if (this.movetext) return `${lines.join('\n')}\n\n${body}`;
+    return `${lines.join('\n')}\n${body}`;
   }
 
   view(playerId: string, now: number): GameView {
     const yourColor = this.colorOf(playerId) ?? 'w';
     const youWhite = yourColor === 'w';
-    let whiteMs = this.whiteMs;
-    let blackMs = this.blackMs;
-    if (this.clockRunning && !this.result) {
-      const elapsed = Math.max(0, now - this.lastTick);
-      if (this.chess.turn() === 'w') whiteMs = Math.max(0, whiteMs - elapsed);
-      else blackMs = Math.max(0, blackMs - elapsed);
-    }
-    const history: HistoryMove[] = this.chess.history({ verbose: true }).map((move) => ({
-      san: move.san,
-      from: move.from,
-      to: move.to,
-      color: move.color,
-      flags: move.flags,
-    }));
+    const clocks = this.clocks(now);
     return {
       id: this.id,
       mode: this.mode,
@@ -368,14 +449,14 @@ export class GameRoom {
       blackName: this.blackName,
       whiteBadge: this.whiteBadge,
       blackBadge: this.blackBadge,
-      whiteMs,
-      blackMs,
+      whiteMs: clocks.whiteMs,
+      blackMs: clocks.blackMs,
       serverNow: now,
-      clockRunning: this.clockRunning && !this.result,
+      clockRunning: clocks.clockRunning,
       initialMs: this.initialMs,
       inCheck: this.chess.inCheck(),
       lastMove: this.lastMove,
-      history,
+      history: this.trail.slice(),
       status: this.result ? 'finished' : 'active',
       result: this.result,
       drawOffer: this.drawOffer,
@@ -385,7 +466,7 @@ export class GameRoom {
       yourVoice: youWhite ? this.whiteVoice : this.blackVoice,
       opponentVoice: youWhite ? this.blackVoice : this.whiteVoice,
       opponentLeft: youWhite ? this.blackLeft : this.whiteLeft,
-      pgn: this.chess.pgn(),
+      pgn: this.pgnText(),
       roomCode: this.roomCode,
       yourClips: youWhite ? this.whiteClips : this.blackClips,
       opponentClips: youWhite ? this.blackClips : this.whiteClips,

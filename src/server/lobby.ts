@@ -117,6 +117,7 @@ export class Lobby {
   private readonly games = new Map<string, GameRoom>();
   private readonly invites = new Map<string, { hostId: string; createdAt: number }>();
   private readonly graceTimers = new Map<string, Handle>();
+  private readonly idleTimers = new Map<string, Handle>();
   private pending: Outbound[] = [];
   private flushing = false;
   private matching = false;
@@ -161,6 +162,8 @@ export class Lobby {
     this.loop = null;
     for (const handle of this.graceTimers.values()) handle.cancel();
     this.graceTimers.clear();
+    for (const handle of this.idleTimers.values()) handle.cancel();
+    this.idleTimers.clear();
   }
 
   /** Stop seating new games. Games already underway keep their clocks until the process exits. */
@@ -276,7 +279,7 @@ export class Lobby {
     }
     for (const game of this.games.values()) {
       if (game.whiteId === game.blackId) problems.push(`self match ${game.id}`);
-      const history = game.chess.history();
+      const history = game.sans();
       if (history.length === 0) continue;
       try {
         const replay = new Chess();
@@ -620,11 +623,11 @@ export class Lobby {
     const body = asRecord(payload);
     const ply = typeof body.ply === 'number' && Number.isInteger(body.ply) ? body.ply : -1;
     const fen = typeof body.fen === 'string' ? body.fen : '';
-    const view = game.view(playerId, this.now());
-    if (game.result || ply !== view.ply || fen !== view.fen) {
-      this.send(playerId, 'state', { game: view });
+    const stamp = game.stamp();
+    if (game.result || ply !== stamp.ply || fen !== stamp.fen) {
+      this.send(playerId, 'state', { game: game.view(playerId, this.now()) });
     } else {
-      this.send(playerId, 'sync_ok', { ply: view.ply, fen: view.fen });
+      this.send(playerId, 'sync_ok', { ply: stamp.ply, fen: stamp.fen });
     }
     this.flush();
   }
@@ -1282,17 +1285,17 @@ export class Lobby {
       if (ended) this.onGameEnded(game);
       else if (now - game.lastClockBroadcast >= 1000) {
         game.lastClockBroadcast = now;
+        const clock = game.clockAt(now);
         for (const id of [game.whiteId, game.blackId]) {
           if (!this.sessions.get(id)?.connected) continue;
-          const view = game.view(id, now);
           this.send(id, 'clock', {
-            whiteMs: view.whiteMs,
-            blackMs: view.blackMs,
+            whiteMs: clock.whiteMs,
+            blackMs: clock.blackMs,
             serverNow: now,
-            clockRunning: view.clockRunning,
-            turn: view.turn,
-            ply: view.ply,
-            fen: view.fen,
+            clockRunning: clock.clockRunning,
+            turn: clock.turn,
+            ply: clock.ply,
+            fen: clock.fen,
           });
         }
       }
@@ -1349,19 +1352,24 @@ export class Lobby {
   private armGrace(playerId: string) {
     this.clearGrace(playerId);
     const grace = this.schedule.after(this.config.graceMs, () => {
+      this.graceTimers.delete(playerId);
       this.graceExpired(playerId);
       this.flush();
     });
     this.graceTimers.set(playerId, grace);
-    this.schedule.after(this.config.graceMs + this.config.idleMs, () => {
+    const idle = this.schedule.after(this.config.graceMs + this.config.idleMs, () => {
+      this.idleTimers.delete(playerId);
       this.dropIfIdle(playerId);
       this.flush();
     });
+    this.idleTimers.set(playerId, idle);
   }
 
   private clearGrace(playerId: string) {
     this.graceTimers.get(playerId)?.cancel();
     this.graceTimers.delete(playerId);
+    this.idleTimers.get(playerId)?.cancel();
+    this.idleTimers.delete(playerId);
   }
 
   private graceExpired(playerId: string) {
