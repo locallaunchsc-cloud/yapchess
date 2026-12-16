@@ -19,6 +19,7 @@ import { InviteScreen, Lobby, QueueScreen } from './Lobby';
 import { copyText, downloadShareCard, siteHost } from './share';
 import { playSound, setSoundEnabled } from './sfx';
 import {
+  anonId,
   hasAck,
   hasIntro,
   loadBadge,
@@ -243,7 +244,12 @@ export function App() {
 
     const hello = () => {
       const saved = loadIdentity();
-      socket.emit('hello', { ...(saved ?? { nickname: randomNickname() }), badge: badgeRef.current });
+      const anon = anonId();
+      socket.emit('hello', {
+        ...(saved ?? { nickname: randomNickname() }),
+        badge: badgeRef.current,
+        ...(anon ? { anon } : {}),
+      });
     };
     socket.on('connect', () => {
       setLinkDown(false);

@@ -18,6 +18,7 @@ import {
 import { publicIceServers, staticIceServers, type AppConfig } from './config';
 import { GameRoom } from './game-room';
 import type { Logger } from './logger';
+import { DailyMetrics, FEATURES, type FeatureName } from './metrics';
 import type { Handle, Scheduler } from './scheduler';
 import { createTurnClient, meteredIceServers, type TurnClient } from './turn';
 
@@ -27,6 +28,7 @@ type Session = {
   socketId: string | null;
   nickname: string;
   badge: Badge;
+  featuresUsed: Set<FeatureName>;
   connected: boolean;
   blocked: Set<string>;
   skipTimes: number[];
@@ -53,6 +55,7 @@ export type LobbyDeps = {
   log: Logger;
   emit: (playerId: string, event: string, payload: unknown) => void;
   turn?: TurnClient;
+  metrics?: DailyMetrics;
 };
 
 const TIME_IDS: TimeControlId[] = ['1', '3', '5', '10'];
@@ -65,6 +68,7 @@ export class Lobby {
   private readonly log: Logger;
   private readonly emit: LobbyDeps['emit'];
   private readonly turn: TurnClient;
+  private readonly daily: DailyMetrics | undefined;
   private readonly relays = new Map<string, Relay>();
   private readonly sessions = new Map<string, Session>();
   private readonly bySocket = new Map<string, string>();
@@ -93,6 +97,7 @@ export class Lobby {
     this.log = deps.log;
     this.emit = deps.emit;
     this.turn = deps.turn ?? createTurnClient(deps.config);
+    this.daily = deps.metrics;
   }
 
   start() {
@@ -285,6 +290,8 @@ export class Lobby {
       this.send(session.id, 'invite', { code: session.inviteCode });
     }
 
+    const anon = typeof body.anon === 'string' ? body.anon : '';
+    if (anon) this.daily?.visit(anon);
     this.broadcastStats(true);
     this.flush();
     return { session, replacedSocketId, expired, resumed };
@@ -357,6 +364,7 @@ export class Lobby {
     }
     session.prefs = { timeControl, voice };
     session.skill = skill;
+    if (skill) this.daily?.use('skill');
     this.removeFromQueue(session.id);
     session.enqueuedAt = this.now();
     session.wantsQueue = true;
@@ -409,6 +417,7 @@ export class Lobby {
     for (let attempt = 0; attempt < 5 && this.invites.has(code); attempt += 1) code = this.makeCode();
     session.inviteCode = code;
     this.invites.set(code, { hostId: session.id, createdAt: this.now() });
+    this.daily?.use('rooms');
     this.send(session.id, 'invite', { code });
     this.flush();
   }
@@ -476,6 +485,7 @@ export class Lobby {
       this.invites.delete(session.inviteCode);
       session.inviteCode = null;
     }
+    this.daily?.use('rooms');
     this.createGame(host.id, session.id, host.prefs.timeControl, 'invite');
     this.flush();
   }
@@ -661,6 +671,17 @@ export class Lobby {
     this.flush();
   }
 
+  featureUsed(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    const name = asRecord(payload).feature;
+    if (typeof name !== 'string' || !(FEATURES as readonly string[]).includes(name)) return;
+    const feature = name as FeatureName;
+    if (session.featuresUsed.has(feature)) return;
+    session.featuresUsed.add(feature);
+    this.daily?.use(feature);
+  }
+
   testSetFen(playerId: string, fen: string) {
     if (!this.config.testHooks) return;
     const game = this.gameOf(playerId);
@@ -682,6 +703,7 @@ export class Lobby {
       socketId: null,
       nickname: sanitizeNickname(nickname, randomNickname()),
       badge: '',
+      featuresUsed: new Set(),
       connected: false,
       blocked: new Set(),
       skipTimes: [],
@@ -877,6 +899,7 @@ export class Lobby {
     this.bind(white, game, 'w');
     this.bind(black, game, 'b');
     this.matches += 1;
+    this.daily?.gameStarted();
     this.log.info('matched', { gameId: game.id, timeControl: tc, mode, white: white.id, black: black.id });
     this.relays.set(game.id, {
       username: null,
@@ -1042,6 +1065,9 @@ export class Lobby {
   private onGameEnded(game: GameRoom) {
     if (game.endNotified) return;
     game.endNotified = true;
+    if (game.result && game.result.reason !== 'abandoned') {
+      this.daily?.gameFinished(Math.max(0, this.now() - game.createdAt));
+    }
     this.closeRelay(game.id);
     this.log.info('game_over', { gameId: game.id, result: game.result });
     const now = this.now();

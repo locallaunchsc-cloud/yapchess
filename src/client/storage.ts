@@ -11,6 +11,7 @@ const SOUND = 'yapchess-sound';
 const PREFS = 'yapchess-prefs';
 const SKILL = 'yapchess-skill';
 const BADGE = 'yapchess-badge';
+const ANON = 'yapchess-anon';
 
 export type Identity = { playerId: string; token: string; nickname: string };
 
@@ -111,6 +112,18 @@ export function saveSkill(skill: SkillSetting) {
   const seek = parseSkill(skill);
   const next = seek ? { ...seek, enabled: skill.enabled } : { ...DEFAULT_SKILL, enabled: false };
   localStorage.setItem(SKILL, JSON.stringify(next));
+}
+
+export function anonId(): string {
+  try {
+    const existing = localStorage.getItem(ANON);
+    if (existing && /^[0-9a-f-]{16,80}$/i.test(existing)) return existing;
+    const next = crypto.randomUUID();
+    localStorage.setItem(ANON, next);
+    return next;
+  } catch {
+    return '';
+  }
 }
 
 export function loadBadge(): Badge {

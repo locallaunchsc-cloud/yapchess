@@ -52,6 +52,7 @@ WebKit needs the system libraries from `install-deps`, including GStreamer. With
 - Matchmaking is synchronous. Same time control first (1, 3, 5, or 10 minutes, all +0). After `FLEX_WAIT_MS` (8 seconds) a waiter can meet a different clock, and the game uses the shorter one.
 - Skill matching is off unless a player opts in and types a rating plus a min and max. Opted-in players only meet other opted-in players, and only when each rating is inside the other's range. They never enter the random pool. The setting stays in localStorage. The waiting screen can switch back to random in one tap.
 - Invite a friend opens a room with a link. The code stays up for a rematch and for the next person once someone leaves. It expires when the host is gone.
+- `/stats` is a private page. Set `STATS_TOKEN` on the server, open `/stats`, and enter that token. The page shows games, unique players (a daily hash of a random browser id), average length, next-day return, and how often skill matching, rooms, clips, and review are used. It does not store names or the raw id. The counts live in memory and in `data/stats.json` on that machine, so a new deploy or a free-tier restart clears them. A persistent disk mounted at `data/` would keep the file; that is optional and not required to run the app.
 - Next resigns the game, blocks that opponent for the session, and queues again. More than 5 skips in a minute is refused and does not end the game.
 - Reports are written to the logs and block a rematch for the session. There is no public report inbox.
 

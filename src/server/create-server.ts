@@ -7,6 +7,7 @@ import { isTimeControl } from '../shared/time';
 import type { TimeControlId, VoiceMode } from '../shared/types';
 import { loadConfig, turnConfigured, turnMode, type AppConfig } from './config';
 import { Lobby } from './lobby';
+import { DailyMetrics, renderStatsLogin, renderStatsPage, tokenMatches } from './metrics';
 import { createLogger, type Logger } from './logger';
 import { systemScheduler } from './scheduler';
 
@@ -35,6 +36,7 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
     maxHttpBufferSize: 1_000_000,
   });
 
+  const metrics = new DailyMetrics(() => Date.now(), path.join(process.cwd(), 'data', 'stats.json'));
   let lobby!: Lobby;
   lobby = new Lobby({
     config,
@@ -46,6 +48,7 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
       const socketId = lobby.socketIdOf(playerId);
       if (socketId) io.to(socketId).emit(event, payload);
     },
+    metrics,
   });
 
   app.use((req, res, next) => {
@@ -71,6 +74,32 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
       turn: turnConfigured(config),
       turnMode: turnMode(config),
     });
+  });
+
+  app.get('/stats', (req, res) => {
+    if (!config.statsToken) {
+      res.status(404).type('text/plain').send('Not found');
+      return;
+    }
+    const header = req.get('authorization') ?? '';
+    const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
+    if (bearer && tokenMatches(bearer, config.statsToken)) {
+      res.type('html').send(renderStatsPage(metrics.snapshot()));
+      return;
+    }
+    res.type('html').send(renderStatsLogin());
+  });
+  app.post('/stats', express.urlencoded({ extended: false, limit: '1kb' }), (req, res) => {
+    if (!config.statsToken) {
+      res.status(404).type('text/plain').send('Not found');
+      return;
+    }
+    const token = typeof req.body?.token === 'string' ? req.body.token : '';
+    if (!tokenMatches(token, config.statsToken)) {
+      res.status(401).type('html').send(renderStatsLogin('That token did not match.'));
+      return;
+    }
+    res.type('html').send(renderStatsPage(metrics.snapshot()));
   });
 
   app.get('/config.json', (_req, res) => {
@@ -234,6 +263,7 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, maxPerIp: number) {
     socket.on('report', (payload: unknown) => guard(() => lobby.report(playerId as string, payload)));
     socket.on('reaction', (payload: unknown) => guard(() => lobby.reaction(playerId as string, payload)));
     socket.on('set_nickname', (payload: unknown) => guard(() => lobby.setNickname(playerId as string, payload)));
+    socket.on('feature_used', (payload: unknown) => guard(() => lobby.featureUsed(playerId as string, payload)));
     socket.on('voice_state', (payload: unknown) => guard(() => lobby.setMuted(playerId as string, payload)));
     socket.on('signal', (payload: unknown) => guard(() => lobby.signal(playerId as string, payload)));
     socket.on('test_set_fen', (payload: unknown) =>

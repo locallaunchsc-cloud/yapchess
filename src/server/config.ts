@@ -19,6 +19,7 @@ export type AppConfig = {
   meteredSecretKey: string;
   publicUrl: string;
   testHooks: boolean;
+  statsToken: string;
   logLevel: LogLevel;
   clientDir: string;
   nodeEnv: string;
@@ -79,6 +80,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     meteredSecretKey: (process.env.METERED_SECRET_KEY || '').trim(),
     publicUrl: (process.env.PUBLIC_URL || '').replace(/\/$/, ''),
     testHooks: process.env.ENABLE_TEST_HOOKS === '1' || process.env.ENABLE_TEST_HOOKS === 'true',
+    statsToken: (process.env.STATS_TOKEN || '').trim(),
     logLevel,
     clientDir: process.env.CLIENT_DIR || 'dist/client',
     nodeEnv: process.env.NODE_ENV || 'development',
