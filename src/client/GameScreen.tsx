@@ -8,7 +8,7 @@ import { Board } from './Board';
 import { MiniBoard } from './MiniBoard';
 import { Piece } from './pieces';
 import { Settings } from './settings';
-import { lichessAnalysisUrl, reasonLabel, resultLine, siteHost } from './share';
+import { copyText, lichessAnalysisUrl, reasonLabel, resultLine, siteHost } from './share';
 
 type Floater = { id: string; emoji: string; yours: boolean };
 type Premove = { from: string; to: string; promotion?: string };
@@ -203,6 +203,20 @@ export function GameScreen(props: Props) {
         ) : null}
       </section>
       <aside className="side">
+        {game.roomCode ? (
+          <div className="voice-card" data-testid="room-card">
+            <p className="kicker">Room {game.roomCode}</p>
+            <p className="hint">Rematch stays in this room. The link works until everyone leaves.</p>
+            <button
+              type="button"
+              className="ghost"
+              data-testid="copy-room"
+              onClick={() => void copyText(`${window.location.origin}/?play=${game.roomCode}`)}
+            >
+              Copy room link
+            </button>
+          </div>
+        ) : null}
         <div className="voice-card">
           <p className="kicker">{timeControlBlurb(game.timeControl)}</p>
           <p data-testid="voice-status">{props.voiceLabel}</p>

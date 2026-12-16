@@ -147,6 +147,17 @@ h2 { font-size: clamp(28px, 4vw, 40px); line-height: 1.05; }
 }
 .choice span { color: var(--muted); font-size: 12px; }
 .choice.on { border-color: var(--lime); background: #243018; }
+.skill { display: grid; gap: 8px; }
+.skill-range { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.skill-range label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.skill-range input {
+  width: 100%;
+  font-size: 16px;
+  background: #120e18;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 8px;
+}
 .primary, .ghost, .texty, .actions button, .row button, .result button, .result a, .promo button {
   border-radius: 999px;
   border: 0;

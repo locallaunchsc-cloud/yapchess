@@ -56,6 +56,8 @@ export type GameView = {
   opponentVoice: VoiceMode;
   opponentLeft: boolean;
   pgn: string;
+  /** Set for a private room so both players can share or rematch on the same link. */
+  roomCode: string | null;
 };
 
 export type IceServer = {

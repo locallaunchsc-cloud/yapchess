@@ -217,7 +217,7 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, maxPerIp: number) {
           return;
         }
         const voice: VoiceMode = body.voice === 'listen' ? 'listen' : 'voice';
-        lobby.queue(playerId as string, body.timeControl as TimeControlId, voice);
+        lobby.queue(playerId as string, body.timeControl as TimeControlId, voice, body.skill);
       }),
     );
     socket.on('leave_queue', () => guard(() => lobby.leaveQueue(playerId as string)));

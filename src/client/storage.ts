@@ -1,4 +1,5 @@
 import { randomNickname } from '../shared/names';
+import { parseSkill, type SkillSeek } from '../shared/skill';
 import type { TimeControlId, VoiceMode } from '../shared/types';
 
 const IDENTITY = 'yapchess-session';
@@ -7,6 +8,7 @@ const INTRO = 'yapchess-intro';
 const STREAK = 'yapchess-streak';
 const SOUND = 'yapchess-sound';
 const PREFS = 'yapchess-prefs';
+const SKILL = 'yapchess-skill';
 
 export type Identity = { playerId: string; token: string; nickname: string };
 
@@ -86,6 +88,27 @@ export function loadPrefs(): Prefs {
 
 export function savePrefs(prefs: Prefs) {
   localStorage.setItem(PREFS, JSON.stringify(prefs));
+}
+
+export type SkillSetting = SkillSeek & { enabled: boolean };
+
+const DEFAULT_SKILL: SkillSetting = { enabled: false, rating: 1200, min: 1000, max: 1400 };
+
+export function loadSkill(): SkillSetting {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SKILL) ?? '') as Partial<SkillSetting>;
+    const seek = parseSkill(parsed);
+    if (!seek) return DEFAULT_SKILL;
+    return { ...seek, enabled: parsed.enabled === true };
+  } catch {
+    return DEFAULT_SKILL;
+  }
+}
+
+export function saveSkill(skill: SkillSetting) {
+  const seek = parseSkill(skill);
+  const next = seek ? { ...seek, enabled: skill.enabled } : { ...DEFAULT_SKILL, enabled: false };
+  localStorage.setItem(SKILL, JSON.stringify(next));
 }
 
 export function joinCodeFromLocation(): string {

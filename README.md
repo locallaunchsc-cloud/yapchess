@@ -1,6 +1,6 @@
 # YapChess
 
-Random voice-chat chess. Mic on, a stranger across the board, and you talk while you play. No accounts and no elo — a 2000 can play a 400.
+Random voice-chat chess. Mic on, a stranger across the board, and you talk while you play. No accounts. The default queue is still random — a 2000 can play a 400. Optional skill matching and private rooms are free, and both go through the single check in `src/shared/plus.ts` so they can sit behind YapChess+ later.
 
 The name, tagline, TikTok handle, and book link live in [`src/shared/brand.ts`](src/shared/brand.ts). Change them there and the UI, share card, and social tags follow.
 
@@ -50,6 +50,8 @@ WebKit needs the system libraries from `install-deps`, including GStreamer. With
 - The clock is the server's clock. A dropped player pauses it. Moves wait until both people are back.
 - Reconnect grace is 25 seconds (`RECONNECT_GRACE_MS`). Refreshing the tab resumes the same game, board, clock, and voice. If they don't return, the other player wins. If both stay gone, the game is abandoned.
 - Matchmaking is synchronous. Same time control first (1, 3, 5, or 10 minutes, all +0). After `FLEX_WAIT_MS` (8 seconds) a waiter can meet a different clock, and the game uses the shorter one.
+- Skill matching is off unless a player opts in and types a rating plus a min and max. Opted-in players only meet other opted-in players, and only when each rating is inside the other's range. They never enter the random pool. The setting stays in localStorage. The waiting screen can switch back to random in one tap.
+- Invite a friend opens a room with a link. The code stays up for a rematch and for the next person once someone leaves. It expires when the host is gone.
 - Next resigns the game, blocks that opponent for the session, and queues again. More than 5 skips in a minute is refused and does not end the game.
 - Reports are written to the logs and block a rematch for the session. There is no public report inbox.
 

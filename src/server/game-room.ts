@@ -35,6 +35,7 @@ export class GameRoom {
   blackConnected: boolean;
   lastMove: { from: string; to: string } | null = null;
   endNotified = false;
+  roomCode: string | null = null;
 
   constructor(opts: {
     id: string;
@@ -345,6 +346,7 @@ export class GameRoom {
       opponentVoice: youWhite ? this.blackVoice : this.whiteVoice,
       opponentLeft: youWhite ? this.blackLeft : this.whiteLeft,
       pgn: this.chess.pgn(),
+      roomCode: this.roomCode,
     };
   }
 }

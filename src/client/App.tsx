@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { randomNickname } from '../shared/names';
+import { parseSkill, type SkillSeek } from '../shared/skill';
 import { soundFor } from '../shared/sounds';
 import { nextStreak } from '../shared/streak';
 import { timeControlBlurb } from '../shared/time';
@@ -21,6 +22,7 @@ import {
   joinCodeFromLocation,
   loadIdentity,
   loadPrefs,
+  loadSkill,
   loadSound,
   loadStreak,
   patchNickname,
@@ -28,6 +30,7 @@ import {
   saveIdentity,
   saveIntro,
   savePrefs,
+  saveSkill,
   saveSound,
   saveStreak,
 } from './storage';
@@ -53,6 +56,8 @@ export function App() {
   const [voiceMode, setVoiceMode] = useState<VoiceMode>(initialPrefs.voice);
   const [soundOn, setSoundOn] = useState(() => loadSound());
   const [boardTheme, setBoardTheme] = useState<BoardThemeId>(() => loadBoardTheme());
+  const [skill, setSkill] = useState(() => loadSkill());
+  const [skillWait, setSkillWait] = useState<SkillSeek | null>(null);
   const [game, setGame] = useState<GameView | null>(null);
   const [optimistic, setOptimistic] = useState<Optimistic | null>(null);
   const [premove, setPremove] = useState<Premove | null>(null);
@@ -84,6 +89,7 @@ export function App() {
   const overrideRef = useRef<string | null>(null);
   const pendingRef = useRef<Action | null>(null);
   const prefsRef = useRef({ timeControl: initialPrefs.timeControl, voice: initialPrefs.voice });
+  const skillRef = useRef(skill);
   const mutedRef = useRef(false);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
@@ -196,7 +202,12 @@ export function App() {
     const prefs = prefsRef.current;
     if (action.type === 'queue') {
       setWaitKind('queue');
-      socket.emit('queue', { timeControl: prefs.timeControl, voice: prefs.voice });
+      const seek = skillRef.current.enabled ? parseSkill(skillRef.current) : null;
+      socket.emit('queue', {
+        timeControl: prefs.timeControl,
+        voice: prefs.voice,
+        ...(seek ? { skill: seek } : {}),
+      });
     } else if (action.type === 'invite') {
       socket.emit('invite_create', { timeControl: prefs.timeControl, voice: prefs.voice });
     } else {
@@ -250,12 +261,16 @@ export function App() {
     });
 
     socket.on('stats', (next: LobbyStats) => setStats(next));
-    socket.on('queued', (payload: { flexWaitMs?: number }) => {
+    socket.on('queued', (payload: { flexWaitMs?: number; skill?: SkillSeek | null }) => {
       if (typeof payload.flexWaitMs === 'number') setFlexMs(payload.flexWaitMs);
       setInviteCode(null);
+      setSkillWait(payload.skill ?? null);
       setPhase('queue');
     });
-    socket.on('queue_left', () => setPhase((current) => (current === 'queue' ? 'lobby' : current)));
+    socket.on('queue_left', () => {
+      setSkillWait(null);
+      setPhase((current) => (current === 'queue' ? 'lobby' : current));
+    });
     socket.on('invite', (payload: { code?: string }) => {
       setInviteCode(payload.code ?? null);
       setPhase('invite');
@@ -509,18 +524,49 @@ export function App() {
             setBoardTheme(id);
             saveBoardTheme(id);
           }}
-          onFind={() => begin({ type: 'queue' })}
+          skill={skill}
+          onSkill={(next) => {
+            skillRef.current = next;
+            setSkill(next);
+            saveSkill(next);
+          }}
+          onFind={() => {
+            if (skillRef.current.enabled && !parseSkill(skillRef.current)) {
+              setToast('Use a rating from 100 to 3500, and keep it inside min and max.');
+              return;
+            }
+            begin({ type: 'queue' });
+          }}
           onInvite={() => begin({ type: 'invite' })}
         />
       ) : null}
       {phase === 'mic' ? <MicPrompt error={micError} onEnable={() => void enableMic()} onSilent={playSilent} /> : null}
       {phase === 'queue' ? (
         <QueueScreen
-          label={waitKind === 'join' ? 'Joining your friend…' : 'Finding a stranger…'}
+          label={
+            waitKind === 'join' ? 'Joining your friend…' : skillWait ? 'Looking in your range…' : 'Finding a stranger…'
+          }
           detail={
             waitKind === 'join'
-              ? 'Private table, same voice game.'
-              : `${timeControlBlurb(timeControl)} first. After ${Math.round(flexMs / 1000)}s we’ll take any clock, and the shorter one plays.`
+              ? 'Private room, same voice game.'
+              : skillWait
+                ? `Waiting for an opted-in player rated ${skillWait.min}–${skillWait.max}. Nobody in range yet is normal — you can play anyone instead.`
+                : `${timeControlBlurb(timeControl)} first. After ${Math.round(flexMs / 1000)}s we’ll take any clock, and the shorter one plays.`
+          }
+          onRandom={
+            skillWait
+              ? () => {
+                  const next = { ...skillRef.current, enabled: false };
+                  skillRef.current = next;
+                  setSkill(next);
+                  saveSkill(next);
+                  setSkillWait(null);
+                  socketRef.current?.emit('queue', {
+                    timeControl: prefsRef.current.timeControl,
+                    voice: prefsRef.current.voice,
+                  });
+                }
+              : undefined
           }
           onCancel={() => socketRef.current?.emit('leave_queue')}
         />

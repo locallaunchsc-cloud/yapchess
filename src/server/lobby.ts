@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { Chess } from 'chess.js';
 import { randomNickname, sanitizeNickname } from '../shared/names';
+import { hasPlus } from '../shared/plus';
+import { parseSkill, skillCompatible, type SkillSeek } from '../shared/skill';
 import { isTimeControl, shorterTime, timeControlMs } from '../shared/time';
 import {
   isEmoji,
@@ -28,6 +30,7 @@ type Session = {
   skipTimes: number[];
   lastReactionAt: number;
   prefs: { timeControl: TimeControlId; voice: VoiceMode };
+  skill: SkillSeek | null;
   gameId: string | null;
   color: Color | null;
   inviteCode: string | null;
@@ -64,6 +67,7 @@ export class Lobby {
   private readonly sessions = new Map<string, Session>();
   private readonly bySocket = new Map<string, string>();
   private readonly queues: Record<TimeControlId, string[]> = { '1': [], '3': [], '5': [], '10': [] };
+  private readonly skillQueues: Record<TimeControlId, string[]> = { '1': [], '3': [], '5': [], '10': [] };
   private readonly games = new Map<string, GameRoom>();
   private readonly invites = new Map<string, { hostId: string; createdAt: number }>();
   private readonly graceTimers = new Map<string, Handle>();
@@ -119,6 +123,7 @@ export class Lobby {
     for (const game of this.games.values()) if (!game.result) gamesInProgress += 1;
     let queue = 0;
     for (const ids of Object.values(this.queues)) queue += ids.length;
+    for (const ids of Object.values(this.skillQueues)) queue += ids.length;
     return { playersOnline, gamesInProgress, queue };
   }
 
@@ -175,7 +180,9 @@ export class Lobby {
         }
       }
       if (session.enqueuedAt != null) {
-        const listed = TIME_IDS.some((tc) => this.queues[tc].includes(session.id));
+        const listed = TIME_IDS.some(
+          (tc) => this.queues[tc].includes(session.id) || this.skillQueues[tc].includes(session.id),
+        );
         if (!listed) problems.push(`queue flag orphan ${session.id}`);
         if (session.gameId) {
           const game = this.games.get(session.gameId);
@@ -185,7 +192,7 @@ export class Lobby {
     }
     const seenQueue = new Set<string>();
     for (const tc of TIME_IDS) {
-      for (const id of this.queues[tc]) {
+      for (const id of [...this.queues[tc], ...this.skillQueues[tc]]) {
         if (seenQueue.has(id)) problems.push(`duplicate queue ${id}`);
         seenQueue.add(id);
         const session = this.sessions.get(id);
@@ -261,11 +268,12 @@ export class Lobby {
     } else if (session.wantsQueue) {
       this.removeFromQueue(session.id);
       session.enqueuedAt = this.now();
-      this.queues[session.prefs.timeControl].push(session.id);
+      this.poolFor(session).push(session.id);
       this.send(session.id, 'queued', {
         timeControl: session.prefs.timeControl,
         since: session.enqueuedAt,
         flexWaitMs: this.config.flexWaitMs,
+        skill: session.skill,
       });
       this.tryMatch();
     } else if (session.inviteCode && this.invites.has(session.inviteCode)) {
@@ -311,10 +319,24 @@ export class Lobby {
     this.flush();
   }
 
-  queue(playerId: string, timeControl: TimeControlId, voice: VoiceMode) {
+  queue(playerId: string, timeControl: TimeControlId, voice: VoiceMode, skillRaw?: unknown) {
     const session = this.sessions.get(playerId);
     if (!session) return;
-    session.prefs = { timeControl, voice };
+    const wantsSkill = skillRaw != null;
+    const skill = wantsSkill ? parseSkill(skillRaw) : null;
+    if (wantsSkill && !skill) {
+      this.send(session.id, 'error', {
+        code: 'bad_skill',
+        message: 'Use a rating from 100 to 3500, inside the min and max you want.',
+      });
+      this.flush();
+      return;
+    }
+    if (skill && !hasPlus('skill')) {
+      this.send(session.id, 'error', { code: 'plus', message: 'Skill matching is not available.' });
+      this.flush();
+      return;
+    }
     if (session.gameId) {
       const game = this.games.get(session.gameId);
       if (game && !game.result) {
@@ -328,14 +350,17 @@ export class Lobby {
       this.invites.delete(session.inviteCode);
       session.inviteCode = null;
     }
+    session.prefs = { timeControl, voice };
+    session.skill = skill;
     this.removeFromQueue(session.id);
     session.enqueuedAt = this.now();
     session.wantsQueue = true;
-    this.queues[timeControl].push(session.id);
+    this.poolFor(session).push(session.id);
     this.send(session.id, 'queued', {
       timeControl,
       since: session.enqueuedAt,
       flexWaitMs: this.config.flexWaitMs,
+      skill: session.skill,
     });
     this.tryMatch();
     this.broadcastStats(true);
@@ -355,6 +380,11 @@ export class Lobby {
   createInvite(playerId: string, payload: unknown = {}) {
     const session = this.sessions.get(playerId);
     if (!session) return;
+    if (!hasPlus('rooms')) {
+      this.send(session.id, 'error', { code: 'plus', message: 'Private rooms are not available.' });
+      this.flush();
+      return;
+    }
     const body = asRecord(payload);
     if (isTimeControl(body.timeControl)) session.prefs.timeControl = body.timeControl;
     if (body.voice === 'listen' || body.voice === 'voice') session.prefs.voice = body.voice;
@@ -415,20 +445,32 @@ export class Lobby {
       this.flush();
       return;
     }
-    if (this.inActiveGame(host) || this.inActiveGame(session)) {
+    if (!host.connected) {
+      this.send(session.id, 'error', { code: 'invite_away', message: 'The host stepped away. Ask them for a fresh link.' });
+      this.flush();
+      return;
+    }
+    if (!hasPlus('rooms')) {
+      this.send(session.id, 'error', { code: 'plus', message: 'Private rooms are not available.' });
+      this.flush();
+      return;
+    }
+    if (this.roomBusy(host) || this.inActiveGame(session)) {
       this.send(session.id, 'error', {
         code: 'invite_busy',
-        message: "Someone's already in a game. Try again in a minute.",
+        message: "Someone's already in this room. Try again in a minute.",
       });
       this.flush();
       return;
     }
-    this.invites.delete(code);
-    host.inviteCode = null;
     this.removeFromQueue(host.id);
     this.removeFromQueue(session.id);
     host.wantsQueue = false;
     session.wantsQueue = false;
+    if (session.inviteCode) {
+      this.invites.delete(session.inviteCode);
+      session.inviteCode = null;
+    }
     this.createGame(host.id, session.id, host.prefs.timeControl, 'invite');
     this.flush();
   }
@@ -488,7 +530,7 @@ export class Lobby {
       if (opponent) session.blocked.add(opponent);
       if (game) this.markLeft(game, session);
     }
-    this.queue(session.id, session.prefs.timeControl, session.prefs.voice);
+    this.queue(session.id, session.prefs.timeControl, session.prefs.voice, session.skill);
   }
 
   offerDraw(playerId: string) {
@@ -637,6 +679,7 @@ export class Lobby {
       skipTimes: [],
       lastReactionAt: 0,
       prefs: { timeControl: '5', voice: 'voice' },
+      skill: null,
       gameId: null,
       color: null,
       inviteCode: null,
@@ -687,6 +730,7 @@ export class Lobby {
         for (const tc of TIME_IDS) {
           this.compact(tc);
           this.matchStrict(tc);
+          this.matchSkill(tc);
         }
         this.matchFlexible();
       } while (this.matchAgain);
@@ -769,13 +813,17 @@ export class Lobby {
   }
 
   private compact(tc: TimeControlId) {
-    const queue = this.queues[tc];
-    for (let i = queue.length - 1; i >= 0; i -= 1) {
-      const id = queue[i];
-      if (!id || this.canQueue(id)) continue;
-      queue.splice(i, 1);
-      const session = this.sessions.get(id);
-      if (session && !TIME_IDS.some((key) => this.queues[key].includes(id))) session.enqueuedAt = null;
+    for (const queue of [this.queues[tc], this.skillQueues[tc]]) {
+      for (let i = queue.length - 1; i >= 0; i -= 1) {
+        const id = queue[i];
+        if (!id || this.canQueue(id)) continue;
+        queue.splice(i, 1);
+        const session = this.sessions.get(id);
+        const listed = TIME_IDS.some(
+          (key) => this.queues[key].includes(id) || this.skillQueues[key].includes(id),
+        );
+        if (session && !listed) session.enqueuedAt = null;
+      }
     }
   }
 
@@ -816,6 +864,7 @@ export class Lobby {
       white: { id: white.id, nickname: white.nickname, voice: white.prefs.voice },
       black: { id: black.id, nickname: black.nickname, voice: black.prefs.voice },
     });
+    if (mode === 'invite') game.roomCode = a.inviteCode ?? b.inviteCode;
     this.games.set(game.id, game);
     this.bind(white, game, 'w');
     this.bind(black, game, 'b');
@@ -882,10 +931,6 @@ export class Lobby {
     session.color = color;
     session.enqueuedAt = null;
     session.wantsQueue = false;
-    if (session.inviteCode) {
-      this.invites.delete(session.inviteCode);
-      session.inviteCode = null;
-    }
   }
 
   private detachFinished(session: Session) {
@@ -913,11 +958,51 @@ export class Lobby {
     }
   }
 
+  private poolFor(session: Session): string[] {
+    return session.skill ? this.skillQueues[session.prefs.timeControl] : this.queues[session.prefs.timeControl];
+  }
+
+  private roomBusy(host: Session): boolean {
+    if (!host.gameId) return false;
+    const game = this.games.get(host.gameId);
+    if (!game) return false;
+    if (!game.result) return true;
+    const opponentId = game.opponentId(host.id);
+    const opponent = opponentId ? this.sessions.get(opponentId) : undefined;
+    const opponentLeft = host.id === game.whiteId ? game.blackLeft : game.whiteLeft;
+    return Boolean(opponent?.connected && !opponentLeft);
+  }
+
+  private matchSkill(tc: TimeControlId) {
+    const queue = this.skillQueues[tc];
+    let matched = true;
+    while (matched) {
+      matched = false;
+      for (let i = 0; i < queue.length && !matched; i += 1) {
+        const a = queue[i];
+        const left = a ? this.sessions.get(a) : undefined;
+        if (!a || !left?.skill || !this.canQueue(a)) continue;
+        for (let j = i + 1; j < queue.length; j += 1) {
+          const b = queue[j];
+          const right = b ? this.sessions.get(b) : undefined;
+          if (!b || !right?.skill || !this.canQueue(b)) continue;
+          if (this.isBlocked(a, b) || !skillCompatible(left.skill, right.skill)) continue;
+          this.removeFromQueue(a);
+          this.removeFromQueue(b);
+          this.createGame(a, b, tc, 'random');
+          matched = true;
+          break;
+        }
+      }
+    }
+  }
+
   private removeFromQueue(id: string) {
     for (const tc of TIME_IDS) {
-      const queue = this.queues[tc];
-      const index = queue.indexOf(id);
-      if (index >= 0) queue.splice(index, 1);
+      for (const queue of [this.queues[tc], this.skillQueues[tc]]) {
+        const index = queue.indexOf(id);
+        if (index >= 0) queue.splice(index, 1);
+      }
     }
     const session = this.sessions.get(id);
     if (session) session.enqueuedAt = null;
@@ -1009,7 +1094,8 @@ export class Lobby {
     const session = this.sessions.get(playerId);
     if (!session || session.connected) return;
     session.wantsQueue = false;
-    if (session.inviteCode) {
+    const active = session.gameId ? this.games.get(session.gameId) : undefined;
+    if (session.inviteCode && !(active && !active.result)) {
       this.invites.delete(session.inviteCode);
       session.inviteCode = null;
     }

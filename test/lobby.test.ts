@@ -347,6 +347,54 @@ describe('matchmaking', () => {
     expect(lobby.invariants()).toEqual([]);
   });
 
+  it('keeps opted-in ratings out of the random pool', () => {
+    const { lobby } = createTestLobby();
+    const rated = lobby.hello('rated', { nickname: 'Rated' }).session;
+    const casual = lobby.hello('casual', { nickname: 'Casual' }).session;
+    const other = lobby.hello('other', { nickname: 'Other' }).session;
+    lobby.queue(rated.id, '5', 'listen', { rating: 1500, min: 1400, max: 1600 });
+    lobby.queue(casual.id, '5', 'listen');
+    expect(lobby.inspect(rated.id)).toBeNull();
+    expect(lobby.inspect(casual.id)).toBeNull();
+    lobby.queue(other.id, '5', 'listen', { rating: 2100, min: 1900, max: 2300 });
+    expect(lobby.inspect(rated.id)).toBeNull();
+    expect(lobby.inspect(other.id)).toBeNull();
+    const close = lobby.hello('close', { nickname: 'Close' }).session;
+    lobby.queue(close.id, '5', 'listen', { rating: 1550, min: 1200, max: 1700 });
+    expect(lobby.inspect(rated.id)?.whiteId).toBe(rated.id);
+    expect(lobby.inspect(close.id)?.blackId).toBe(close.id);
+    expect(lobby.inspect(casual.id)).toBeNull();
+    expect(lobby.stats().queue).toBe(2);
+    expect(lobby.invariants()).toEqual([]);
+  });
+
+  it('keeps a room open for rematch and the next visitor', () => {
+    const { lobby, events } = createTestLobby();
+    const host = lobby.hello('host', { nickname: 'Host' }).session;
+    const friend = lobby.hello('friend', { nickname: 'Friend' }).session;
+    const next = lobby.hello('next', { nickname: 'Next' }).session;
+    lobby.createInvite(host.id, { timeControl: '5', voice: 'listen' });
+    const code = String(eventsOf(events, host.id, 'invite').at(-1)?.payload.code);
+    lobby.joinInvite(friend.id, { code, voice: 'listen' });
+    const first = eventsOf(events, host.id, 'matched').at(-1)?.payload.game as { roomCode?: string };
+    expect(first.roomCode).toBe(code);
+    lobby.resign(host.id);
+    lobby.rematch(host.id);
+    lobby.rematch(friend.id);
+    const again = lobby.inspect(host.id);
+    expect(again?.result).toBeNull();
+    expect(again?.mode).toBe('invite');
+    const rematch = eventsOf(events, host.id, 'matched').at(-1)?.payload.game as { roomCode?: string };
+    expect(rematch.roomCode).toBe(code);
+    lobby.joinInvite(next.id, { code, voice: 'listen' });
+    expect(eventsOf(events, next.id, 'error').some((entry) => entry.payload.code === 'invite_busy')).toBe(true);
+    lobby.next(friend.id);
+    lobby.joinInvite(next.id, { code, voice: 'listen' });
+    expect(lobby.inspect(host.id)?.mode).toBe('invite');
+    expect(lobby.inspect(next.id)?.blackId).toBe(next.id);
+    expect(lobby.invariants()).toEqual([]);
+  });
+
   it('issues a fresh session when the token is unknown', () => {
     const { lobby } = createTestLobby();
     const first = lobby.hello('s', { nickname: 'Ada' }).session;
