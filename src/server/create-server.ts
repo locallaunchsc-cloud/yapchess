@@ -6,6 +6,7 @@ import { Server } from 'socket.io';
 import { isTimeControl } from '../shared/time';
 import type { MoveAck, TimeControlId, VoiceMode } from '../shared/types';
 import { loadConfig, turnConfigured, turnMode, type AppConfig } from './config';
+import { ClipAllowance } from './clip-allowance';
 import { Lobby } from './lobby';
 import { PlusBilling } from './billing';
 import { CreatorBook } from './creators';
@@ -44,6 +45,7 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
 
   const metrics = new DailyMetrics(() => Date.now(), path.join(process.cwd(), 'data', 'stats.json'));
   const creators = new CreatorBook(() => Date.now(), path.join(process.cwd(), 'data', 'creators.json'));
+  const clips = new ClipAllowance(path.join(process.cwd(), 'data', 'clips.json'));
   const billing = createBilling(config, creators, stripe);
   let lobby!: Lobby;
   lobby = new Lobby({
@@ -58,6 +60,7 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
     },
     metrics,
     creators,
+    clips,
   });
   billing?.setListener((entitlementId, entitled) => {
     for (const playerId of lobby.playerIdsForEntitlement(entitlementId)) lobby.setPlus(playerId, entitled);
@@ -367,6 +370,14 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, config: AppConfig, b
     socket.on('set_nickname', (payload: unknown) => guard(() => lobby.setNickname(playerId as string, payload)));
     socket.on('feature_used', (payload: unknown) => guard(() => lobby.featureUsed(playerId as string, payload)));
     socket.on('clips', (payload: unknown) => guard(() => lobby.setClips(playerId as string, payload)));
+    socket.on('clip_used', (_payload: unknown, ack?: unknown) => {
+      if (!playerId) {
+        if (typeof ack === 'function') (ack as (value: { ok: boolean; freeClipsLeft: number | null }) => void)({ ok: false, freeClipsLeft: 0 });
+        return;
+      }
+      const result = lobby.recordClip(playerId);
+      if (typeof ack === 'function') (ack as (value: { ok: boolean; freeClipsLeft: number | null }) => void)(result);
+    });
     socket.on('voice_state', (payload: unknown) => guard(() => lobby.setMuted(playerId as string, payload)));
     socket.on('signal', (payload: unknown) => guard(() => lobby.signal(playerId as string, payload)));
     socket.on('test_set_fen', (payload: unknown) =>

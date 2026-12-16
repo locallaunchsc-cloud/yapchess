@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Chess } from 'chess.js';
+import { FREE_CLIPS, clampClipUsed, freeClipsLeft } from '../shared/clips';
 import { sanitizeBadge, type Badge } from '../shared/flair';
 import { randomNickname, sanitizeNickname } from '../shared/names';
 import { hasPlus } from '../shared/plus';
@@ -19,6 +20,7 @@ import {
 import { publicIceServers, staticIceServers, type AppConfig } from './config';
 import { GameRoom } from './game-room';
 import type { Logger } from './logger';
+import { ClipAllowance } from './clip-allowance';
 import { CreatorBook } from './creators';
 import { normalizeCreatorCode } from '../shared/creator';
 import { DailyMetrics, FEATURES, type FeatureName } from './metrics';
@@ -41,6 +43,8 @@ type Session = {
   clipsOn: boolean;
   plus: boolean;
   entitlementId: string | null;
+  anon: string;
+  clipsUsed: number;
   ref: string | null;
   gameId: string | null;
   color: Color | null;
@@ -64,6 +68,7 @@ export type LobbyDeps = {
   turn?: TurnClient;
   metrics?: DailyMetrics;
   creators?: CreatorBook;
+  clips?: ClipAllowance;
 };
 
 const TIME_IDS: TimeControlId[] = ['1', '3', '5', '10'];
@@ -78,6 +83,7 @@ export class Lobby {
   private readonly turn: TurnClient;
   private readonly daily: DailyMetrics | undefined;
   private readonly creators: CreatorBook | undefined;
+  private readonly clips: ClipAllowance;
   private readonly relays = new Map<string, Relay>();
   private readonly sessions = new Map<string, Session>();
   private readonly bySocket = new Map<string, string>();
@@ -108,6 +114,7 @@ export class Lobby {
     this.turn = deps.turn ?? createTurnClient(deps.config);
     this.daily = deps.metrics;
     this.creators = deps.creators;
+    this.clips = deps.clips ?? new ClipAllowance();
   }
 
   start() {
@@ -262,6 +269,11 @@ export class Lobby {
     session.disconnectedAt = null;
     this.bySocket.set(socketId, session.id);
     this.clearGrace(session.id);
+    session.anon = cleanAnon(body.anon);
+    const reported = clampReported(body.clipsUsed);
+    session.clipsUsed = session.anon
+      ? this.clips.note(session.anon, Math.max(session.clipsUsed, reported))
+      : Math.max(session.clipsUsed, reported);
 
     this.send(session.id, 'session', this.sessionInfo(session, expired, resumed));
 
@@ -299,7 +311,7 @@ export class Lobby {
       this.send(session.id, 'invite', { code: session.inviteCode });
     }
 
-    const anon = typeof body.anon === 'string' ? body.anon : '';
+    const anon = session.anon;
     if (anon) this.daily?.visit(anon);
     const ref = normalizeCreatorCode(body.ref);
     if (ref && this.creators?.has(ref)) {
@@ -710,8 +722,8 @@ export class Lobby {
   setClips(playerId: string, payload: unknown) {
     const session = this.sessions.get(playerId);
     if (!session) return;
-    if (!hasPlus('clips', session.plus)) {
-      this.send(session.id, 'error', { code: 'plus', message: 'Clips are part of YapChess+.' });
+    if (!session.plus && session.clipsUsed >= FREE_CLIPS) {
+      this.send(session.id, 'error', { code: 'clips', message: 'Get YapChess+ for unlimited clips.' });
       this.flush();
       return;
     }
@@ -724,13 +736,34 @@ export class Lobby {
     this.flush();
   }
 
+  /** A free device just saved a clip. Plus does not spend the free count. */
+  recordClip(playerId: string): { ok: boolean; freeClipsLeft: number | null } {
+    const session = this.sessions.get(playerId);
+    if (!session) return { ok: false, freeClipsLeft: 0 };
+    if (session.plus) return { ok: true, freeClipsLeft: null };
+    if (session.clipsUsed >= FREE_CLIPS) return { ok: false, freeClipsLeft: 0 };
+    const next = session.anon ? this.clips.increment(session.anon) : session.clipsUsed + 1;
+    this.applyClipCount(session.anon, next, session);
+    const left = Math.max(0, FREE_CLIPS - next);
+    return { ok: true, freeClipsLeft: left };
+  }
+
+  private applyClipCount(anon: string, used: number, only: Session) {
+    for (const session of this.sessions.values()) {
+      if (anon ? session.anon !== anon : session !== only) continue;
+      session.clipsUsed = Math.max(session.clipsUsed, used);
+      this.send(session.id, 'clips_left', { freeClipsLeft: freeClipsLeft(session.clipsUsed, session.plus) });
+    }
+    this.flush();
+  }
+
   featureUsed(playerId: string, payload: unknown) {
     const session = this.sessions.get(playerId);
     if (!session) return;
     const name = asRecord(payload).feature;
     if (typeof name !== 'string' || !(FEATURES as readonly string[]).includes(name)) return;
     const feature = name as FeatureName;
-    if (!hasPlus(feature, session.plus)) return;
+    if (feature !== 'clips' && !hasPlus(feature, session.plus)) return;
     if (session.featuresUsed.has(feature)) return;
     session.featuresUsed.add(feature);
     this.daily?.use(feature);
@@ -803,6 +836,8 @@ export class Lobby {
       clipsOn: false,
       plus: false,
       entitlementId: null,
+      anon: '',
+      clipsUsed: 0,
       ref: null,
       gameId: null,
       color: null,
@@ -825,6 +860,7 @@ export class Lobby {
       expired,
       resumed,
       plus: session.plus,
+      freeClipsLeft: freeClipsLeft(session.clipsUsed, session.plus),
       flexWaitMs: this.config.flexWaitMs,
       graceMs: this.config.graceMs,
       stats: this.stats(),
@@ -1307,6 +1343,17 @@ export class Lobby {
       this.flushing = false;
     }
   }
+}
+
+function cleanAnon(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim().slice(0, 80);
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(trimmed)) return '';
+  return trimmed;
+}
+
+function clampReported(value: unknown): number {
+  return clampClipUsed(value);
 }
 
 function cleanMoveId(value: unknown): string {

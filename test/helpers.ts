@@ -3,6 +3,7 @@ import { loadConfig } from '../src/server/config';
 import { Lobby } from '../src/server/lobby';
 import { createLogger, type Logger } from '../src/server/logger';
 import type { Handle, Scheduler } from '../src/server/scheduler';
+import type { ClipAllowance } from '../src/server/clip-allowance';
 import type { CreatorBook } from '../src/server/creators';
 import type { TurnClient } from '../src/server/turn';
 
@@ -47,7 +48,10 @@ export function manualClock() {
   };
 }
 
-export function createTestLobby(partial: Partial<AppConfig> = {}, extra: { turn?: TurnClient; creators?: CreatorBook } = {}) {
+export function createTestLobby(
+  partial: Partial<AppConfig> = {},
+  extra: { turn?: TurnClient; creators?: CreatorBook; clips?: ClipAllowance } = {},
+) {
   const clock = manualClock();
   const events: { id: string; event: string; payload: Record<string, unknown> }[] = [];
   const lines: string[] = [];
@@ -90,6 +94,7 @@ export function createTestLobby(partial: Partial<AppConfig> = {}, extra: { turn?
     emit: (id, event, payload) => events.push({ id, event, payload: payload as Record<string, unknown> }),
     turn: extra.turn,
     creators: extra.creators,
+    clips: extra.clips,
   });
   return { lobby, clock, events, config, lines };
 }

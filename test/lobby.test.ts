@@ -440,7 +440,7 @@ describe('matchmaking', () => {
     expect(again.yourClips).toBe(true);
   });
 
-  it('keeps skill, rooms, and clips behind YapChess+', () => {
+  it('keeps skill and rooms behind YapChess+', () => {
     const { lobby, events } = createTestLobby();
     const host = lobby.hello('host', { nickname: 'Host' }).session;
     lobby.queue(host.id, '5', 'listen', { rating: 1500, min: 1400, max: 1600 });
@@ -449,7 +449,32 @@ describe('matchmaking', () => {
     lobby.createInvite(host.id);
     expect(eventsOf(events, host.id, 'invite')).toHaveLength(0);
     lobby.setClips(host.id, { on: true });
-    expect(eventsOf(events, host.id, 'error').filter((entry) => entry.payload.code === 'plus').length).toBeGreaterThan(1);
+    expect(eventsOf(events, host.id, 'error').filter((entry) => entry.payload.code === 'plus')).toHaveLength(2);
+    expect(eventsOf(events, host.id, 'error').some((entry) => entry.payload.code === 'clips')).toBe(false);
+  });
+
+  it('gives each device two free clips, then asks for YapChess+', () => {
+    const { lobby, events } = createTestLobby();
+    const anon = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const host = lobby.hello('h', { nickname: 'Host', anon, clipsUsed: 1 }).session;
+    const guest = lobby.hello('g', { nickname: 'Guest', anon: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' }).session;
+    expect(eventsOf(events, host.id, 'session').at(-1)?.payload.freeClipsLeft).toBe(1);
+    lobby.queue(host.id, '5', 'listen');
+    lobby.queue(guest.id, '5', 'listen');
+    lobby.setClips(host.id, { on: true });
+    const seen = eventsOf(events, guest.id, 'state').at(-1)?.payload.game as { opponentClips?: boolean };
+    expect(seen.opponentClips).toBe(true);
+    expect(lobby.recordClip(host.id)).toEqual({ ok: true, freeClipsLeft: 0 });
+    expect(eventsOf(events, host.id, 'clips_left').at(-1)?.payload).toEqual({ freeClipsLeft: 0 });
+    expect(lobby.recordClip(host.id)).toEqual({ ok: false, freeClipsLeft: 0 });
+    lobby.setClips(host.id, { on: false });
+    expect(eventsOf(events, host.id, 'error').some((entry) => entry.payload.code === 'clips')).toBe(true);
+    const tab = lobby.hello('tab', { nickname: 'Tab', anon, clipsUsed: 0 }).session;
+    expect(eventsOf(events, tab.id, 'session').at(-1)?.payload.freeClipsLeft).toBe(0);
+    lobby.grantPlus(host.id);
+    expect(lobby.recordClip(host.id)).toEqual({ ok: true, freeClipsLeft: null });
+    lobby.hello('h2', { playerId: host.id, token: host.token, nickname: 'Host', anon, clipsUsed: 0 });
+    expect(eventsOf(events, host.id, 'session').at(-1)?.payload).toMatchObject({ plus: true, freeClipsLeft: null });
   });
 
   it('issues a fresh session when the token is unknown', () => {

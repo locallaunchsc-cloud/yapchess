@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import type { Badge } from '../shared/flair';
 import { randomNickname } from '../shared/names';
+import { FREE_CLIPS, LAST_FREE_CLIP } from '../shared/clips';
 import { PLUS_PRICE_LABEL, type PlusStatus } from '../shared/plus';
 import { parseSkill, type SkillSeek } from '../shared/skill';
 import { soundFor } from '../shared/sounds';
@@ -19,6 +20,7 @@ import { PlusOffer } from './PlusOffer';
 import { AgeGate, Explainer, MicPrompt } from './gates';
 import './global';
 import { InviteScreen, Lobby, QueueScreen } from './Lobby';
+import { loadClipUsed, saveClipUsed } from './clips';
 import { captureCreatorRef, loadCreatorRef } from './creator';
 import { copyText, downloadShareCard, siteHost } from './share';
 import { playSound, setSoundEnabled } from './sfx';
@@ -105,6 +107,7 @@ export function App() {
   const [sessionReady, setSessionReady] = useState(false);
   const [plus, setPlus] = useState<PlusStatus>(EMPTY_PLUS);
   const [upgrade, setUpgrade] = useState<string | null>(null);
+  const [freeClipsLeft, setFreeClipsLeft] = useState<number | null>(() => Math.max(0, FREE_CLIPS - loadClipUsed(anonId())));
 
   const socketRef = useRef<Socket | null>(null);
   const sessionRef = useRef<SessionInfo | null>(null);
@@ -328,6 +331,20 @@ export function App() {
   }
   beginRef.current = begin;
 
+  function applyFreeClips(unlimited: boolean, left: number | null) {
+    if (unlimited) {
+      setFreeClipsLeft(null);
+      return;
+    }
+    if (left == null) {
+      setFreeClipsLeft(Math.max(0, FREE_CLIPS - loadClipUsed(anonId())));
+      return;
+    }
+    const id = anonId();
+    const used = saveClipUsed(id, Math.max(loadClipUsed(id), FREE_CLIPS - left));
+    setFreeClipsLeft(Math.max(0, FREE_CLIPS - used));
+  }
+
   useEffect(() => {
     const socket = io({ transports: ['websocket', 'polling'] });
     socketRef.current = socket;
@@ -339,6 +356,7 @@ export function App() {
       socket.emit('hello', {
         ...(saved ?? { nickname: randomNickname() }),
         badge: badgeRef.current,
+        clipsUsed: anon ? loadClipUsed(anon) : 0,
         ...(anon ? { anon } : {}),
         ...(ref ? { ref } : {}),
       });
@@ -358,6 +376,8 @@ export function App() {
       setFlexMs(info.flexWaitMs);
       setSessionReady(true);
       if (typeof info.plus === 'boolean') setPlus((current) => ({ ...current, entitled: info.plus }));
+      if (info.plus) applyFreeClips(true, null);
+      else if (typeof info.freeClipsLeft === 'number') applyFreeClips(false, info.freeClipsLeft);
       if (info.testHooks) {
         window.__yap = { setFen: (fen: string) => socket.emit('test_set_fen', { fen }) };
       }
@@ -507,8 +527,15 @@ export function App() {
     socket.on('report_ack', () => setToast('Reported. You won’t be matched with them again this session.'));
     socket.on('blocked', () => setToast('Blocked for this session.'));
     socket.on('replaced', () => setToast('This table is open in another tab.'));
+    socket.on('clips_left', (payload: { freeClipsLeft?: number | null }) => {
+      if (typeof payload?.freeClipsLeft === 'number') applyFreeClips(false, payload.freeClipsLeft);
+      else if (payload?.freeClipsLeft === null) applyFreeClips(true, null);
+    });
     socket.on('plus', (payload: { entitled?: boolean }) => {
-      setPlus((current) => ({ ...current, entitled: payload.entitled === true, restoreCode: payload.entitled ? current.restoreCode : null }));
+      const entitled = payload.entitled === true;
+      if (entitled) setFreeClipsLeft(null);
+      else applyFreeClips(false, Math.max(0, FREE_CLIPS - loadClipUsed(anonId())));
+      setPlus((current) => ({ ...current, entitled, restoreCode: entitled ? current.restoreCode : null }));
       void fetch('/api/plus', { credentials: 'same-origin' })
         .then((res) => (res.ok ? res.json() : null))
         .then((body: PlusStatus | null) => {
@@ -517,6 +544,12 @@ export function App() {
         .catch(() => undefined);
     });
     socket.on('error', (payload: { code?: string; message?: string }) => {
+      if (payload?.code === 'clips') {
+        setFreeClipsLeft(0);
+        saveClipUsed(anonId(), FREE_CLIPS);
+        setUpgrade(payload.message || 'Get YapChess+ for unlimited clips.');
+        return;
+      }
       if (payload?.code === 'plus') {
         setUpgrade(payload.message || 'That is part of YapChess+.');
         setPhase('lobby');
@@ -861,6 +894,21 @@ export function App() {
           onBlock={() => socketRef.current?.emit('block')}
           onClips={(on) => socketRef.current?.emit('clips', { on })}
           onFeature={(feature) => socketRef.current?.emit('feature_used', { feature })}
+          freeClipsLeft={freeClipsLeft}
+          onFreeClip={() => {
+            const id = anonId();
+            const used = saveClipUsed(id, loadClipUsed(id) + 1);
+            const left = Math.max(0, FREE_CLIPS - used);
+            setFreeClipsLeft(left);
+            if (left === 0) setToast(LAST_FREE_CLIP);
+            const socket = socketRef.current;
+            if (!socket) return;
+            socket.timeout(2000).emit('clip_used', {}, (err: unknown, body?: { freeClipsLeft?: number | null }) => {
+              if (err || !body) return;
+              if (body.freeClipsLeft === null) applyFreeClips(true, null);
+              else if (typeof body.freeClipsLeft === 'number') applyFreeClips(false, body.freeClipsLeft);
+            });
+          }}
           entitled={plus.entitled}
           onPlus={(reason) => setUpgrade(reason)}
         />

@@ -91,6 +91,8 @@ export type SessionInfo = {
   expired: boolean;
   resumed: boolean;
   plus: boolean;
+  /** `null` is unlimited (YapChess+). A number is how many free clips this device has left. */
+  freeClipsLeft: number | null;
   flexWaitMs: number;
   graceMs: number;
   stats: LobbyStats;

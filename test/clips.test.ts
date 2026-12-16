@@ -1,7 +1,39 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { clipParts, pickClipMime } from '../src/client/clips';
+import { clipParts, pickClipMime, readClipUsed } from '../src/client/clips';
+import { ClipAllowance } from '../src/server/clip-allowance';
+import { FREE_CLIPS, LAST_FREE_CLIP, clipButtonLabel, freeClipsLeft } from '../src/shared/clips';
 
 describe('clips', () => {
+  it('labels the free saves and keeps the limit at two', () => {
+    expect(FREE_CLIPS).toBe(2);
+    expect(freeClipsLeft(0, false)).toBe(2);
+    expect(freeClipsLeft(1, false)).toBe(1);
+    expect(freeClipsLeft(2, false)).toBe(0);
+    expect(freeClipsLeft(2, true)).toBeNull();
+    expect(clipButtonLabel(2)).toBe('Clip it · 2 free left');
+    expect(clipButtonLabel(null)).toBe('Clip it');
+    expect(LAST_FREE_CLIP).toBe('That was your last free clip, get YapChess+ for unlimited');
+    const device = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    expect(readClipUsed(JSON.stringify({ id: device, used: 1 }), device)).toBe(1);
+    expect(readClipUsed(JSON.stringify({ id: device, used: 1 }), 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')).toBe(0);
+    expect(readClipUsed('nope', device)).toBe(0);
+  });
+
+  it('mirrors the higher count and does not store the device id', () => {
+    const anon = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'yap-clips-')), 'clips.json');
+    const book = new ClipAllowance(file);
+    expect(book.note(anon, 1)).toBe(1);
+    expect(book.note(anon, 0)).toBe(1);
+    expect(book.increment(anon)).toBe(2);
+    const again = new ClipAllowance(file);
+    expect(again.note(anon, 0)).toBe(2);
+    expect(fs.readFileSync(file, 'utf8')).not.toContain(anon);
+  });
+
   it('prefers mp4, then webm', () => {
     expect(pickClipMime((mime) => mime === 'video/mp4')).toEqual({ mime: 'video/mp4', ext: 'mp4' });
     expect(pickClipMime((mime) => mime === 'video/webm')).toEqual({ mime: 'video/webm', ext: 'webm' });

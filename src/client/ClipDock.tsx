@@ -4,6 +4,8 @@ type Props = {
   intro: boolean;
   clipsOn: boolean;
   opponentOnly: boolean;
+  /** `null` is unlimited. A number is how many free saves are left on this device. */
+  freeLeft: number | null;
   confirm: { message: string; file: ClipFile | null; actions: boolean } | null;
   onClip: () => void;
   onDismissIntro: () => void;
@@ -54,9 +56,11 @@ export function ClipDock(props: Props) {
         ) : null}
         <button
           type="button"
-          className={props.intro ? 'clip-it fresh' : 'clip-it'}
+          className={props.intro ? 'clip-it fresh' : props.freeLeft == null ? 'clip-it' : 'clip-it metered'}
           data-testid="clip-it"
+          data-free-left={props.freeLeft == null ? 'unlimited' : String(props.freeLeft)}
           title="Save the last 30 seconds"
+          aria-label={props.freeLeft == null ? 'Clip it, save the last 30 seconds' : `Clip it, ${props.freeLeft} free left`}
           aria-describedby={props.intro ? 'clip-tip' : undefined}
           onClick={props.onClip}
         >
@@ -68,8 +72,8 @@ export function ClipDock(props: Props) {
               <path d="M8.6 8.8 20 19.2M8.6 15.2 20 4.8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
             </svg>
           </span>
-          <span>Clip it</span>
-          <span className="clip-secs">30s</span>
+          <span data-testid="clip-label">{props.freeLeft == null ? 'Clip it' : `Clip it · ${props.freeLeft} free left`}</span>
+          {props.freeLeft == null ? <span className="clip-secs">30s</span> : null}
         </button>
       </div>
     </>

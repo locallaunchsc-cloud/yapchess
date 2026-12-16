@@ -66,6 +66,9 @@ type Props = {
   onBlock: () => void;
   onClips: (on: boolean) => void;
   onFeature: (feature: 'clips' | 'review') => void;
+  /** `null` is unlimited. */
+  freeClipsLeft: number | null;
+  onFreeClip: () => void;
   entitled: boolean;
   onPlus: (reason: string) => void;
 };
@@ -90,9 +93,11 @@ export function GameScreen(props: Props) {
   const finished = game.status === 'finished' || Boolean(game.result);
   const review = useReview(game.id, game.history);
   const entitled = hasPlus('clips', props.entitled);
+  const freeLeft = entitled ? null : props.freeClipsLeft;
   const [clipsOn, setClipsOn] = useState(game.yourClips);
   const [intro, setIntro] = useState(clipIntroFresh);
-  const [confirm, setConfirm] = useState<{ message: string; file: { blob: Blob; mime: string; ext: string } | null; actions: boolean } | null>(null);
+  const [confirm, setConfirm] = useState<{ message: string; file: { blob: Blob; mime: string; ext: string } | null; actions: boolean; count: boolean } | null>(null);
+  const confirmNeedsCount = useRef(false);
   useEffect(() => {
     setClipsOn(game.yourClips);
     setConfirm(null);
@@ -100,7 +105,7 @@ export function GameScreen(props: Props) {
   useEffect(() => {
     if (game.yourClips) setClipsOn(true);
   }, [game.yourClips]);
-  const clips = useClipRecorder(clipsOn && entitled, {
+  const clips = useClipRecorder(clipsOn && (entitled || (freeLeft ?? 0) > 0), {
     local: props.localStream,
     remote: props.remoteStream,
     fen: review.view?.fen ?? props.fen,
@@ -120,14 +125,21 @@ export function GameScreen(props: Props) {
     setIntro(false);
   }
 
+  function spendFreeClip(file: { blob: Blob; mime: string; ext: string } | null) {
+    if (!file || entitled || !confirmNeedsCount.current) return file;
+    confirmNeedsCount.current = false;
+    props.onFreeClip();
+    return file;
+  }
+
   async function onClipIt() {
     dismissIntro();
-    if (!entitled) {
-      props.onPlus('Clips are part of YapChess+.');
+    if (!entitled && (freeLeft ?? 0) <= 0) {
+      props.onPlus('Get YapChess+ for unlimited clips.');
       return;
     }
     if (!clips.capability.ok) {
-      setConfirm({ message: clips.capability.reason, file: null, actions: false });
+      setConfirm({ message: clips.capability.reason, file: null, actions: false, count: false });
       return;
     }
     const justArmed = !clipsOn;
@@ -136,14 +148,21 @@ export function GameScreen(props: Props) {
       props.onClips(true);
       props.onFeature('clips');
     }
-    setConfirm({ message: 'Saving the last 30 seconds…', file: null, actions: true });
+    if (!entitled) confirmNeedsCount.current = true;
+    setConfirm({ message: 'Saving the last 30 seconds…', file: null, actions: true, count: !entitled });
     if (justArmed) await new Promise((resolve) => window.setTimeout(resolve, 900));
     const file = await clips.capture();
-    setConfirm(
-      file
-        ? { message: 'Clip ready — the last 30 seconds.', file, actions: true }
-        : { message: 'Clip is on. Download grabs the last 30 seconds in a moment.', file: null, actions: true },
-    );
+    if (file) {
+      setConfirm({ message: 'Clip ready — the last 30 seconds.', file, actions: true, count: false });
+      spendFreeClip(file);
+      return;
+    }
+    setConfirm({
+      message: 'Clip is on. Download grabs the last 30 seconds in a moment.',
+      file: null,
+      actions: true,
+      count: !entitled && confirmNeedsCount.current,
+    });
   }
 
   async function currentFile() {
@@ -152,23 +171,23 @@ export function GameScreen(props: Props) {
   }
 
   async function onDownload() {
-    const file = await currentFile();
+    const file = spendFreeClip(await currentFile());
     if (!file) {
-      setConfirm({ message: 'Still buffering the last 30 seconds. Try download again in a second.', file: null, actions: true });
+      setConfirm({ message: 'Still buffering the last 30 seconds. Try download again in a second.', file: null, actions: true, count: confirmNeedsCount.current });
       return;
     }
     downloadClip([file.blob], file.mime, file.ext);
-    setConfirm({ message: 'Clip ready — the last 30 seconds.', file, actions: true });
+    setConfirm({ message: 'Clip ready — the last 30 seconds.', file, actions: true, count: false });
   }
 
   async function onShare() {
-    const file = await currentFile();
+    const file = spendFreeClip(await currentFile());
     if (!file) {
-      setConfirm({ message: 'Still buffering the last 30 seconds. Try share again in a second.', file: null, actions: true });
+      setConfirm({ message: 'Still buffering the last 30 seconds. Try share again in a second.', file: null, actions: true, count: confirmNeedsCount.current });
       return;
     }
     await shareClip(file.blob, file.mime, file.ext);
-    setConfirm({ message: 'Clip ready — the last 30 seconds.', file, actions: true });
+    setConfirm({ message: 'Clip ready — the last 30 seconds.', file, actions: true, count: false });
   }
 
   return (
@@ -254,6 +273,7 @@ export function GameScreen(props: Props) {
           intro={intro}
           clipsOn={clipsOn || game.yourClips}
           opponentOnly={game.opponentClips && !clipsOn && !game.yourClips}
+          freeLeft={freeLeft}
           confirm={confirm}
           onClip={() => void onClipIt()}
           onDismissIntro={dismissIntro}

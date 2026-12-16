@@ -1,3 +1,4 @@
+import { clampClipUsed } from '../shared/clips';
 import { BOARD_THEMES, type BoardThemeId } from './board-theme';
 import { readBoard } from './chess-ui';
 
@@ -102,6 +103,37 @@ function drawPiece(ctx: CanvasRenderingContext2D, color: string, type: string, x
 }
 
 const CLIP_SEEN = 'yapchess-clip-seen';
+const CLIP_USED = 'yapchess-clips-used';
+
+/** The count is stored with the device id so a new browser does not inherit it. */
+export function readClipUsed(raw: string | null, deviceId: string): number {
+  if (!deviceId) return 0;
+  try {
+    const parsed = JSON.parse(raw ?? '') as { id?: unknown; used?: unknown };
+    if (parsed.id !== deviceId) return 0;
+    return clampClipUsed(parsed.used);
+  } catch {
+    return 0;
+  }
+}
+
+export function loadClipUsed(deviceId: string): number {
+  try {
+    return readClipUsed(localStorage.getItem(CLIP_USED), deviceId);
+  } catch {
+    return 0;
+  }
+}
+
+export function saveClipUsed(deviceId: string, used: number): number {
+  const next = clampClipUsed(used);
+  try {
+    localStorage.setItem(CLIP_USED, JSON.stringify({ id: deviceId, used: next }));
+  } catch {
+    /* private mode keeps the count in memory */
+  }
+  return next;
+}
 
 export function clipIntroFresh(): boolean {
   try {
