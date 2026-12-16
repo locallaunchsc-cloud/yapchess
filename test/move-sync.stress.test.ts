@@ -117,7 +117,7 @@ async function queueUntilMatched(seat: Seat) {
       clearTimeout(timer);
       resolve();
     });
-    seat.socket.emit('queue', { timeControl: '10', voice: 'voice', micLive: true });
+    seat.socket.emit('queue', { timeControl: '10', voice: 'listen' });
   });
 }
 

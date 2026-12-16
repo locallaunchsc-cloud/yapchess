@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { BRAND } from '../shared/brand';
 import type { MessageKey } from '../shared/i18n';
+import { hasMessageKey, t } from '../shared/i18n';
 import { useT } from './i18n';
-import { micHelpKey, type MicBlock } from './mic';
 
 export function AgeGate({ onAccept }: { onAccept: () => void }) {
   const tr = useT();
@@ -67,55 +67,37 @@ export function Explainer({ onDone }: { onDone: () => void }) {
   );
 }
 
-function micDetail(block: MicBlock | null, tr: (key: MessageKey, vars?: Record<string, string | number>) => string): string {
-  if (block === 'denied') return `${tr('mic.deniedLead')} ${tr(micHelpKey(navigator.userAgent))}`;
-  if (block === 'missing') return tr('mic.noDevice');
-  if (block === 'insecure') return tr('mic.https');
-  return tr('mic.gateBody');
-}
-
-export function MicGate({ block, onAllow, onBack }: { block: MicBlock | null; onAllow: () => void; onBack: () => void }) {
-  const tr = useT();
-  return (
-    <div className="overlay mic-gate" data-testid="mic-gate">
-      <section className="sheet">
-        <p className="kicker">{tr('mic.kicker')}</p>
-        <h2>{tr('mic.gateTitle')}</h2>
-        <p data-testid="mic-help">{micDetail(block, tr)}</p>
-        <button type="button" className="primary xl" data-testid="enable-mic" onClick={onAllow}>
-          {block ? tr('mic.retry') : tr('mic.allow')}
-        </button>
-        <button type="button" className="ghost" data-testid="mic-back" onClick={onBack}>
-          {tr('mic.back')}
-        </button>
-      </section>
-    </div>
-  );
-}
-
-export function MicRestore({
-  seconds,
-  block,
-  onAllow,
+export function MicPrompt({
+  error,
+  onEnable,
+  onSilent,
 }: {
-  seconds: number;
-  block: MicBlock | null;
-  onAllow: () => void;
+  error: string | null;
+  onEnable: () => void;
+  onSilent: () => void;
 }) {
   const tr = useT();
+  const detail = error && hasMessageKey(error) ? t(error) : error;
   return (
-    <div className="overlay mic-gate" data-testid="mic-restore">
+    <div className="overlay" data-testid="mic-prompt">
       <section className="sheet">
         <p className="kicker">{tr('mic.kicker')}</p>
-        <h2>{tr('mic.restoreTitle')}</h2>
-        <p>{tr('mic.restoreBody')}</p>
-        <p className="mic-count" data-testid="mic-restore-countdown">
-          {tr('mic.restoreCountdown', { seconds })}
-        </p>
-        <p data-testid="mic-help">{block ? micDetail(block, tr) : tr('mic.gateBody')}</p>
-        <button type="button" className="primary xl" data-testid="mic-restore-allow" onClick={onAllow}>
-          {tr('mic.retry')}
-        </button>
+        <h2>{tr('mic.title')}</h2>
+        <p>{tr('mic.body')}</p>
+        {detail ? <p className="warn">{detail}</p> : null}
+        <div className="row">
+          <button type="button" className="primary" data-testid="enable-mic" onClick={onEnable}>
+            {tr('mic.enable')}
+          </button>
+          <button type="button" className="ghost" data-testid="play-silent" onClick={onSilent}>
+            {tr('mic.listen')}
+          </button>
+        </div>
+        {detail ? (
+          <button type="button" className="texty" data-testid="mic-retry" onClick={onEnable}>
+            {tr('mic.retry')}
+          </button>
+        ) : null}
       </section>
     </div>
   );

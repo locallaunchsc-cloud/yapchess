@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import { clampClipUsed } from '../shared/clips';
+import { DebouncedFile } from './persist';
 
 type Stored = { salt: string; used: Record<string, number> };
 
@@ -13,9 +13,15 @@ type Stored = { salt: string; used: Record<string, number> };
 export class ClipAllowance {
   private salt = crypto.randomBytes(16).toString('hex');
   private used = new Map<string, number>();
+  private readonly disk: DebouncedFile | null;
 
   constructor(private readonly file?: string) {
+    this.disk = file ? new DebouncedFile(file) : null;
     this.load();
+  }
+
+  flush(): Promise<void> {
+    return this.disk?.flush() ?? Promise.resolve();
   }
 
   /** Keep the higher of the stored count and the count this browser reported. */
@@ -62,17 +68,10 @@ export class ClipAllowance {
   }
 
   private save() {
-    if (!this.file) return;
+    if (!this.disk) return;
     const used: Record<string, number> = {};
     for (const [key, value] of this.used) used[key] = value;
     const stored: Stored = { salt: this.salt, used };
-    try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(stored));
-      fs.renameSync(tmp, this.file);
-    } catch {
-      /* the counts stay in memory when the disk is read-only */
-    }
+    this.disk.write(JSON.stringify(stored));
   }
 }

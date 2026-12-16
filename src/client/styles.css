@@ -479,6 +479,19 @@ h2 { font-size: clamp(28px, 4vw, 40px); line-height: 1.05; }
   background: rgba(255, 255, 255, 0.03);
   font-size: 22px;
 }
+.restart-banner {
+  position: fixed;
+  z-index: 80;
+  left: 16px;
+  right: 16px;
+  top: 16px;
+  background: rgba(14, 11, 18, 0.94);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+  text-align: center;
+  font-weight: 700;
+}
 .banner {
   position: absolute;
   z-index: 4;
@@ -791,10 +804,6 @@ button:focus-visible, input:focus-visible, a:focus-visible {
 .mic-banner .primary { font-size: 20px; font-weight: 800; }
 .mic-help { font-size: 14px; line-height: 1.4; color: var(--ink); }
 .mic-off-note { margin: 0; font-size: 13px; font-weight: 700; color: #ffb4c8; }
-.mic-gate h2 { font-size: clamp(32px, 6vw, 56px); line-height: 1.02; margin: 0; }
-.mic-gate .sheet { text-align: center; justify-items: center; }
-.mic-gate .primary { font-size: 22px; font-weight: 800; min-width: min(100%, 280px); }
-.mic-count { margin: 0; font-size: 22px; font-weight: 800; color: var(--lime); }
 
 @media (min-width: 960px) {
   .lobby {

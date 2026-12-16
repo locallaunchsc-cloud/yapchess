@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { DailyMetrics, tokenMatches } from '../src/server/metrics';
 
 describe('daily metrics', () => {
-  it('counts unique players, return visits, and game length without keeping the id', () => {
+  it('counts unique players, return visits, and game length without keeping the id', async () => {
     let now = Date.parse('2026-12-16T12:00:00Z');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yap-stats-'));
     const file = path.join(dir, 'stats.json');
@@ -21,6 +21,7 @@ describe('daily metrics', () => {
     expect(first.gamesStarted).toBe(1);
     expect(first.averageGameSec).toBe(90);
     expect(first.features.skill).toBe(1);
+    await metrics.flush();
     expect(fs.readFileSync(file, 'utf8')).not.toContain('player-a');
 
     now = Date.parse('2026-12-17T12:00:00Z');

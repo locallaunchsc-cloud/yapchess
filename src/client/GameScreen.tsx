@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from 'react';
 import { BRAND } from '../shared/brand';
 import { hasMessageKey, t, type MessageKey } from '../shared/i18n';
 import { formatClock } from '../shared/clock-format';
@@ -8,18 +8,16 @@ import { EMOJIS, type GameView } from '../shared/types';
 import type { BoardThemeId } from './board-theme';
 import type { PieceSetId } from './pieces';
 import { Board } from './Board';
-import { ClipDock } from './ClipDock';
 import { useT } from './i18n';
-import { OpponentMicSlot } from './MicBanner';
-import { MicRestore } from './gates';
-import type { MicBlock } from './mic';
-import { clipIntroFresh, downloadClip, markClipIntroSeen, shareClip } from './clips';
+import { MicBannerSlot, OpponentMicSlot } from './MicBanner';
 import { MiniBoard } from './MiniBoard';
 import { Piece } from './pieces';
-import { useReview } from './review-session';
+import type { ReviewFrame } from './review-session';
 import { Settings } from './settings';
 import { copyText, lichessAnalysisUrl, reasonLabel, resultLine, siteHost } from './share';
-import { useClipRecorder } from './use-clips';
+
+const ClipsPanel = lazy(() => import('./clips-panel').then((mod) => ({ default: mod.ClipsPanel })));
+const ReviewPanel = lazy(() => import('./review-panel').then((mod) => ({ default: mod.ReviewPanel })));
 
 type Floater = { id: string; emoji: string; yours: boolean };
 type Premove = { from: string; to: string; promotion?: string };
@@ -35,10 +33,6 @@ type Props = {
   voiceLabel: string;
   needsTap: boolean;
   muted: boolean;
-  muteLeft: number | null;
-  restoreSeconds: number | null;
-  restoreBlock: MicBlock | null;
-  onRestoreMic: () => void;
   opponentMuted: boolean;
   speakingYou: boolean;
   speakingOpp: boolean;
@@ -101,27 +95,14 @@ export function GameScreen(props: Props) {
     clockId: youWhite ? 'clock-black' : 'clock-white',
   } as const;
   const finished = game.status === 'finished' || Boolean(game.result);
-  const review = useReview(game.id, game.history);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewView, setReviewView] = useState<ReviewFrame | null>(null);
   const entitled = hasPlus('clips', props.entitled);
   const freeLeft = entitled ? null : props.freeClipsLeft;
-  const [clipsOn, setClipsOn] = useState(game.yourClips);
-  const [intro, setIntro] = useState(clipIntroFresh);
-  const [confirm, setConfirm] = useState<{ message: MessageKey; file: { blob: Blob; mime: string; ext: string } | null; actions: boolean; count: boolean } | null>(null);
-  const confirmNeedsCount = useRef(false);
   useEffect(() => {
-    setClipsOn(game.yourClips);
-    setConfirm(null);
+    setReviewOpen(false);
+    setReviewView(null);
   }, [game.id]);
-  useEffect(() => {
-    if (game.yourClips) setClipsOn(true);
-  }, [game.yourClips]);
-  const clips = useClipRecorder(clipsOn && (entitled || (freeLeft ?? 0) > 0), {
-    local: props.localStream,
-    remote: props.remoteStream,
-    fen: review.view?.fen ?? props.fen,
-    lastMove: review.view?.lastMove ?? props.lastMove,
-    theme: props.theme,
-  });
   const yourTurn = !finished && game.turn === game.yourColor;
   const youSide = youWhite ? 'white' : 'black';
   const youOffered = game.drawOffer === youSide;
@@ -129,76 +110,6 @@ export function GameScreen(props: Props) {
   const youRematch = youWhite ? game.rematchWhite : game.rematchBlack;
   const status = game.result?.reason ?? (game.inCheck ? 'check' : 'active');
   const rows = moveRows(game);
-
-  function dismissIntro() {
-    markClipIntroSeen();
-    setIntro(false);
-  }
-
-  function spendFreeClip(file: { blob: Blob; mime: string; ext: string } | null) {
-    if (!file || entitled || !confirmNeedsCount.current) return file;
-    confirmNeedsCount.current = false;
-    props.onFreeClip();
-    return file;
-  }
-
-  async function onClipIt() {
-    dismissIntro();
-    if (!entitled && (freeLeft ?? 0) <= 0) {
-      props.onPlus('plus.clips');
-      return;
-    }
-    if (!clips.capability.ok) {
-      setConfirm({ message: clips.capability.reason, file: null, actions: false, count: false });
-      return;
-    }
-    const justArmed = !clipsOn;
-    if (justArmed) {
-      setClipsOn(true);
-      props.onClips(true);
-      props.onFeature('clips');
-    }
-    if (!entitled) confirmNeedsCount.current = true;
-    setConfirm({ message: 'clip.saving', file: null, actions: true, count: !entitled });
-    if (justArmed) await new Promise((resolve) => window.setTimeout(resolve, 900));
-    const file = await clips.capture();
-    if (file) {
-      setConfirm({ message: 'clip.ready', file, actions: true, count: false });
-      spendFreeClip(file);
-      return;
-    }
-    setConfirm({
-      message: 'clip.armed',
-      file: null,
-      actions: true,
-      count: !entitled && confirmNeedsCount.current,
-    });
-  }
-
-  async function currentFile() {
-    if (confirm?.file) return confirm.file;
-    return clips.capture();
-  }
-
-  async function onDownload() {
-    const file = spendFreeClip(await currentFile());
-    if (!file) {
-      setConfirm({ message: 'clip.bufferDownload', file: null, actions: true, count: confirmNeedsCount.current });
-      return;
-    }
-    downloadClip([file.blob], file.mime, file.ext);
-    setConfirm({ message: 'clip.ready', file, actions: true, count: false });
-  }
-
-  async function onShare() {
-    const file = spendFreeClip(await currentFile());
-    if (!file) {
-      setConfirm({ message: 'clip.bufferShare', file: null, actions: true, count: confirmNeedsCount.current });
-      return;
-    }
-    await shareClip(file.blob, file.mime, file.ext);
-    setConfirm({ message: 'clip.ready', file, actions: true, count: false });
-  }
 
   return (
     <main className="table" data-testid="game">
@@ -220,9 +131,7 @@ export function GameScreen(props: Props) {
           tag={tr('game.stranger')}
         />
         <OpponentMicSlot />
-        {props.restoreSeconds != null ? (
-          <MicRestore seconds={props.restoreSeconds} block={props.restoreBlock} onAllow={props.onRestoreMic} />
-        ) : null}
+        <MicBannerSlot />
         <div className="board-wrap">
           {props.linkDown ? (
             <div className="banner" data-testid="connection-banner">
@@ -242,24 +151,24 @@ export function GameScreen(props: Props) {
             </div>
           ) : null}
           <div className="board-stage">
-            {review.view ? (
-              <div className="eval-bar" data-testid="eval-bar" data-cp={review.view.evalLabel} title={review.view.evalLabel === 'No engine' ? tr('review.noEngine') : review.view.evalLabel}>
-                <i style={{ height: `${review.view.share}%` }} />
-                <span>{review.view.evalLabel === 'No engine' ? tr('review.noEngine') : review.view.evalLabel}</span>
+            {reviewView ? (
+              <div className="eval-bar" data-testid="eval-bar" data-cp={reviewView.evalLabel} title={reviewView.evalLabel === 'No engine' ? tr('review.noEngine') : reviewView.evalLabel}>
+                <i style={{ height: `${reviewView.share}%` }} />
+                <span>{reviewView.evalLabel === 'No engine' ? tr('review.noEngine') : reviewView.evalLabel}</span>
               </div>
             ) : null}
             <Board
-              fen={review.view?.fen ?? props.fen}
+              fen={reviewView?.fen ?? props.fen}
               orientation={game.yourColor}
               yourColor={game.yourColor}
-              turn={review.view?.turn ?? game.turn}
-              interactive={!finished && !props.pendingPromo && !review.open}
-              lastMove={review.view?.lastMove ?? props.lastMove}
-              premove={review.open ? null : props.premove}
-              inCheck={review.open ? false : game.inCheck}
+              turn={reviewView?.turn ?? game.turn}
+              interactive={!finished && !props.pendingPromo && !reviewOpen}
+              lastMove={reviewView?.lastMove ?? props.lastMove}
+              premove={reviewOpen ? null : props.premove}
+              inCheck={reviewOpen ? false : game.inCheck}
               status={status}
               pieceSet={props.pieceSet}
-              coach={review.view?.coach ?? null}
+              coach={reviewView?.coach ?? null}
               onMove={props.onMove}
             />
           </div>
@@ -283,23 +192,29 @@ export function GameScreen(props: Props) {
             </div>
           ) : null}
         </div>
-        <ClipDock
-          intro={intro}
-          clipsOn={clipsOn || game.yourClips}
-          opponentOnly={game.opponentClips && !clipsOn && !game.yourClips}
-          freeLeft={freeLeft}
-          confirm={confirm}
-          onClip={() => void onClipIt()}
-          onDismissIntro={dismissIntro}
-          onDownload={() => void onDownload()}
-          onShare={() => void onShare()}
-          onCloseConfirm={() => setConfirm(null)}
-        />
-        {review.view?.san ? (
-          <p className="turn-label" data-testid="review-label" data-label={review.view.label ?? ''}>
-            {review.view.san}
-            {review.view.label ? ` · ${tr(`review.${review.view.label}` as MessageKey)}` : ''}
-            {review.view.busy ? tr('game.thinking') : ''}
+        <Suspense fallback={null}>
+          <ClipsPanel
+            gameId={game.id}
+            yourClips={game.yourClips}
+            opponentClips={game.opponentClips}
+            entitled={entitled}
+            freeLeft={freeLeft}
+            fen={reviewView?.fen ?? props.fen}
+            lastMove={reviewView?.lastMove ?? props.lastMove}
+            theme={props.theme}
+            localStream={props.localStream}
+            remoteStream={props.remoteStream}
+            onClips={props.onClips}
+            onFeature={props.onFeature}
+            onFreeClip={props.onFreeClip}
+            onPlus={props.onPlus}
+          />
+        </Suspense>
+        {reviewView?.san ? (
+          <p className="turn-label" data-testid="review-label" data-label={reviewView.label ?? ''}>
+            {reviewView.san}
+            {reviewView.label ? ` · ${tr(`review.${reviewView.label}` as MessageKey)}` : ''}
+            {reviewView.busy ? tr('game.thinking') : ''}
           </p>
         ) : null}
         <p className="turn-label" data-testid="turn-label">
@@ -342,13 +257,11 @@ export function GameScreen(props: Props) {
           <button type="button" className="primary" data-testid="btn-next" onClick={props.onNext}>
             {tr('game.next')}
           </button>
-          <button type="button" className="ghost" data-testid="btn-mute" aria-pressed={props.muted} onClick={props.onMute}>
-            {props.muteLeft != null ? (
-              <span data-testid="mute-countdown">{tr('mic.muteCountdown', { seconds: props.muteLeft })}</span>
-            ) : (
-              tr('game.mute')
-            )}
-          </button>
+          {game.yourVoice === 'voice' ? (
+            <button type="button" className="ghost" data-testid="btn-mute" aria-pressed={props.muted} onClick={props.onMute}>
+              {props.muted ? tr('game.unmute') : tr('game.mute')}
+            </button>
+          ) : null}
           <button type="button" className="ghost" data-testid="btn-resign" onClick={props.onResign} disabled={finished}>
             {tr('game.resign')}
           </button>
@@ -356,7 +269,6 @@ export function GameScreen(props: Props) {
             {youOffered ? tr('game.drawOffered') : tr('game.offerDraw')}
           </button>
         </div>
-        {clips.error ? <p className="hint">{hasMessageKey(clips.error) ? tr(clips.error) : clips.error}</p> : null}
         {props.needsTap ? (
           <button type="button" className="primary" data-testid="tap-audio" onClick={props.onTapAudio}>
             {tr('game.tapHear')}
@@ -427,18 +339,19 @@ export function GameScreen(props: Props) {
               <button
                 type="button"
                 data-testid="btn-review"
-                aria-pressed={review.open}
+                aria-pressed={reviewOpen}
                 onClick={() => {
                   if (!hasPlus('review', props.entitled)) {
                     props.onPlus('plus.review');
                     return;
                   }
-                  const next = !review.open;
-                  review.setOpen(next);
+                  const next = !reviewOpen;
+                  setReviewOpen(next);
+                  if (!next) setReviewView(null);
                   if (next) props.onFeature('review');
                 }}
               >
-                {review.open ? tr('game.closeReview') : tr('game.review')}
+                {reviewOpen ? tr('game.closeReview') : tr('game.review')}
               </button>
               <button type="button" data-testid="download-share" onClick={props.onDownload}>
                 {tr('game.saveImage')}
@@ -447,21 +360,10 @@ export function GameScreen(props: Props) {
                 {youRematch ? tr('game.rematchWait') : tr('game.rematch')}
               </button>
             </div>
-            {review.open ? (
-              <div className="row wrap" data-testid="review-controls">
-                <button type="button" data-testid="review-first" onClick={() => review.setIndex(0)}>
-                  {tr('game.reviewStart')}
-                </button>
-                <button type="button" data-testid="review-prev" onClick={() => review.setIndex(review.index - 1)}>
-                  {tr('game.reviewBack')}
-                </button>
-                <button type="button" data-testid="review-next" onClick={() => review.setIndex(review.index + 1)}>
-                  {tr('game.reviewForward')}
-                </button>
-                <button type="button" data-testid="review-last" onClick={() => review.setIndex(review.count - 1)}>
-                  {tr('game.reviewEnd')}
-                </button>
-              </div>
+            {reviewOpen ? (
+              <Suspense fallback={null}>
+                <ReviewPanel gameId={game.id} history={game.history} onView={setReviewView} />
+              </Suspense>
             ) : null}
           </div>
         ) : null}

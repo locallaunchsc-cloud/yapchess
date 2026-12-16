@@ -13,7 +13,7 @@ import {
   type MessageKey,
 } from '../src/shared/i18n';
 import { fillIndexHtml } from '../src/shared/html-locale';
-import { micHelpKey, opponentMicOff, trackIsLive } from '../src/client/mic';
+import { micHelpKey, opponentMicOff, voiceForMatch } from '../src/client/mic';
 
 const root = path.resolve('src/shared/locales');
 
@@ -82,18 +82,17 @@ describe('translations', () => {
     expect(fillIndexHtml(html, 'pt-PT', '')).toContain(tLocale('pt-PT', 'meta.title'));
   });
 
-  it('treats a muted track as live and a missing one as off', () => {
-    expect(trackIsLive(null)).toBe(false);
+  it('lets a player start without a mic and only sends voice when the mic is actually on', () => {
+    expect(voiceForMatch('voice', false)).toBe('listen');
+    expect(voiceForMatch('listen', true)).toBe('listen');
+    expect(voiceForMatch('voice', true)).toBe('voice');
+    expect(opponentMicOff('listen', false)).toBe(true);
     expect(opponentMicOff('voice', true)).toBe(true);
     expect(opponentMicOff('voice', false)).toBe(false);
-    expect(dictionaries.en['mic.gateTitle']).toBe('Turn on your mic to play');
-    expect(dictionaries.en['mic.allow']).toBe('Allow');
-    expect(dictionaries['pt-PT']['mic.gateTitle']).not.toBe(dictionaries['pt-BR']['mic.gateTitle']);
   });
 
   it('names the browser when the mic permission was denied', () => {
     expect(micHelpKey('Mozilla/5.0 Chrome/120.0')).toBe('mic.helpChrome');
-    expect(micHelpKey('Mozilla/5.0 (Linux; Android 14) Chrome/120.0 Mobile Safari/537')).toBe('mic.helpChromeAndroid');
     expect(micHelpKey('Mozilla/5.0 Edg/120.0')).toBe('mic.helpEdge');
     expect(micHelpKey('Mozilla/5.0 Firefox/121.0')).toBe('mic.helpFirefox');
     expect(micHelpKey('Mozilla/5.0 Safari/17.0')).toBe('mic.helpSafari');

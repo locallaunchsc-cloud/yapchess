@@ -4,9 +4,9 @@ import express from 'express';
 import { createServer as createHttp, type Server as HttpServer } from 'node:http';
 import { Server } from 'socket.io';
 import { fillIndexHtml } from '../shared/html-locale';
-import { LANG_STORAGE_KEY, localeFromHints, readCookie } from '../shared/i18n';
+import { LANG_STORAGE_KEY, LOCALES, localeFromHints, readCookie, type Locale } from '../shared/i18n';
 import { isTimeControl } from '../shared/time';
-import type { MoveAck, TimeControlId } from '../shared/types';
+import type { MoveAck, TimeControlId, VoiceMode } from '../shared/types';
 import { loadConfig, turnConfigured, turnMode, type AppConfig } from './config';
 import { ClipAllowance } from './clip-allowance';
 import { Lobby } from './lobby';
@@ -18,6 +18,7 @@ import { mountPlusRoutes } from './plus-routes';
 import { liveStripeGateway, type StripeGateway } from './stripe-gateway';
 import { createLogger, type Logger } from './logger';
 import { systemScheduler } from './scheduler';
+import { packClient, selectBody, type PackedAsset } from './static-assets';
 
 export type RunningServer = {
   url: string;
@@ -227,11 +228,19 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
   const url = `http://127.0.0.1:${port}`;
   log.info('listening', { url, testHooks: config.testHooks, graceMs: config.graceMs });
 
+  const shutdown = async () => {
+    lobby.pauseMatching();
+    io.emit('server_restarting', {});
+    await Promise.all([metrics.flush(), creators.flush(), clips.flush()]);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await closeAll(httpServer, io, lobby);
+  };
+
   return {
     url,
     port,
     lobby,
-    close: () => closeAll(httpServer, io, lobby),
+    close: () => shutdown(),
   };
 }
 
@@ -242,13 +251,29 @@ function mountClient(app: express.Express, config: AppConfig, log: Logger) {
     log.warn('client_missing', { clientDir, hint: 'Run npm run build before npm start. Dev uses Vite on :5173.' });
     return;
   }
-  app.use(express.static(clientDir, { index: false, maxAge: '1h' }));
+  const template = fs.readFileSync(indexPath, 'utf8');
+  const pages = new Map<Locale, string>(
+    LOCALES.map((locale) => [locale, fillIndexHtml(template, locale, config.publicUrl)]),
+  );
+  const assets = packClient(clientDir);
   app.use((req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       next();
       return;
     }
-    if (req.path.startsWith('/socket.io')) {
+    const asset = assets.get(req.path);
+    if (!asset) {
+      next();
+      return;
+    }
+    sendAsset(req, res, asset);
+  });
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      next();
+      return;
+    }
+    if (req.path.startsWith('/socket.io') || path.extname(req.path)) {
       next();
       return;
     }
@@ -258,15 +283,25 @@ function mountClient(app: express.Express, config: AppConfig, log: Logger) {
       cookie: readCookie(req.headers.cookie, LANG_STORAGE_KEY),
       accept: req.get('accept-language'),
     });
-    const html = fillIndexHtml(fs.readFileSync(indexPath, 'utf8'), locale, config.publicUrl);
+    const html = pages.get(locale) ?? pages.get('en') ?? template;
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'microphone=(self), camera=()');
-    res
-      .type('html')
-      .send(html);
+    res.type('html').send(html);
   });
+}
+
+function sendAsset(req: express.Request, res: express.Response, asset: PackedAsset) {
+  const header = req.headers['accept-encoding'];
+  const accept = Array.isArray(header) ? header.join(',') : header;
+  const selected = selectBody(asset, accept);
+  res.setHeader('Cache-Control', asset.cacheControl);
+  res.setHeader('Content-Type', asset.type);
+  res.setHeader('Vary', 'Accept-Encoding');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (selected.encoding) res.setHeader('Content-Encoding', selected.encoding);
+  res.send(selected.body);
 }
 
 function createBilling(config: AppConfig, creators: CreatorBook, stripe: StripeGateway | undefined): PlusBilling | null {
@@ -343,11 +378,8 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, config: AppConfig, b
           socket.emit('error', { code: 'bad_time', key: 'error.badTime', message: 'Pick 1, 3, 5, or 10 minutes.' });
           return;
         }
-        if (body.micLive !== true) {
-          lobby.refuseMic(playerId as string);
-          return;
-        }
-        lobby.queue(playerId as string, body.timeControl as TimeControlId, 'voice', body.skill);
+        const voice: VoiceMode = body.voice === 'listen' ? 'listen' : 'voice';
+        lobby.queue(playerId as string, body.timeControl as TimeControlId, voice, body.skill);
       }),
     );
     socket.on('leave_queue', () => guard(() => lobby.leaveQueue(playerId as string)));

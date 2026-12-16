@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import { commissionPercentLabel, creatorEarnings } from '../shared/creator';
 import type { CreatorRow } from './creators';
+import { DebouncedFile } from './persist';
 
 export const FEATURES = ['skill', 'rooms', 'clips', 'review'] as const;
 export type FeatureName = (typeof FEATURES)[number];
@@ -75,14 +75,21 @@ export class DailyMetrics {
   private history: Day[] = [];
   private persisted = false;
 
+  private readonly disk: DebouncedFile | null;
+
   constructor(
     private readonly now: () => number,
     private readonly file?: string,
   ) {
+    this.disk = file ? new DebouncedFile(file) : null;
     this.saltToday = crypto.randomBytes(16).toString('hex');
     this.saltYesterday = crypto.randomBytes(16).toString('hex');
     this.today = dayKey(this.now());
     this.load();
+  }
+
+  flush(): Promise<void> {
+    return this.disk?.flush() ?? Promise.resolve();
   }
 
   visit(anon: string) {
@@ -220,15 +227,9 @@ export class DailyMetrics {
       features: this.features,
       history: this.history,
     };
-    try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(stored));
-      fs.renameSync(tmp, this.file);
-      this.persisted = true;
-    } catch {
-      this.persisted = false;
-    }
+    this.disk?.write(JSON.stringify(stored), (ok) => {
+      this.persisted = ok;
+    });
   }
 }
 

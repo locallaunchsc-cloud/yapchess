@@ -9,6 +9,7 @@ import '@fontsource/outfit/400.css';
 import '@fontsource/outfit/500.css';
 import '@fontsource/outfit/700.css';
 import { App } from './App';
+import { CrashBoundary } from './crash';
 import { I18nProvider, LanguagePicker } from './i18n';
 import './styles.css';
 
@@ -19,7 +20,9 @@ createRoot(root).render(
   <StrictMode>
     <I18nProvider>
       <LanguagePicker />
-      <App />
+      <CrashBoundary>
+        <App />
+      </CrashBoundary>
     </I18nProvider>
   </StrictMode>,
 );

@@ -32,9 +32,14 @@ describe('creator codes', () => {
     expect(loadConfig().creatorCommissionRate).toBe(0.5);
     if (previous === undefined) delete process.env.CREATOR_COMMISSION_RATE;
     else process.env.CREATOR_COMMISSION_RATE = previous;
+    const grace = process.env.RECONNECT_GRACE_MS;
+    delete process.env.RECONNECT_GRACE_MS;
+    expect(loadConfig().graceMs).toBe(60_000);
+    if (grace === undefined) delete process.env.RECONNECT_GRACE_MS;
+    else process.env.RECONNECT_GRACE_MS = grace;
   });
 
-  it('counts a browser once per day and does not store the raw id', () => {
+  it('counts a browser once per day and does not store the raw id', async () => {
     let now = Date.parse('2026-12-16T12:00:00Z');
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'yap-creators-')), 'creators.json');
     const book = new CreatorBook(() => now, file);
@@ -48,6 +53,7 @@ describe('creator codes', () => {
     expect(first?.visits).toBe(1);
     expect(first?.players).toBe(1);
     expect(first?.label).toBe('<Queen>');
+    await book.flush();
     expect(fs.readFileSync(file, 'utf8')).not.toContain('player-aaaaaaaa');
 
     now = Date.parse('2026-12-17T12:00:00Z');
@@ -81,8 +87,8 @@ describe('creator codes', () => {
     const black = lobby.hello('sock-b', { nickname: 'Bea', anon: 'player-bbbbbbbb', ref: 'nope' }).session;
     expect(book.snapshot()[0]?.visits).toBe(1);
     expect(book.snapshot()[0]?.players).toBe(1);
-    lobby.queue(white.id, '5', 'voice');
-    lobby.queue(black.id, '5', 'voice');
+    lobby.queue(white.id, '5', 'listen');
+    lobby.queue(black.id, '5', 'listen');
     expect(book.snapshot()[0]?.games).toBe(1);
   });
 

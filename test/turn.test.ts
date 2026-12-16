@@ -190,8 +190,8 @@ describe('turn http surface', () => {
     const black = await connect(server.url);
     sockets.push(white.socket, black.socket);
     expect(JSON.stringify(white.session.iceServers)).not.toContain('static-turn-password');
-    white.socket.emit('queue', { timeControl: '5', voice: 'voice', micLive: true });
-    black.socket.emit('queue', { timeControl: '5', voice: 'voice', micLive: true });
+    white.socket.emit('queue', { timeControl: '5', voice: 'listen' });
+    black.socket.emit('queue', { timeControl: '5', voice: 'listen' });
     await waitFor(() => white.matched.length > 0 && black.matched.length > 0);
     expect(white.matched[0]?.iceServers).toContainEqual({
       urls: ['turn:static.example:3478'],

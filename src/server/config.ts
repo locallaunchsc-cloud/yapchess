@@ -75,7 +75,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const base: AppConfig = {
     port: num('PORT', 8787),
     host: process.env.HOST || '0.0.0.0',
-    graceMs: num('RECONNECT_GRACE_MS', 25_000),
+    graceMs: num('RECONNECT_GRACE_MS', 60_000),
     flexWaitMs: num('FLEX_WAIT_MS', 8_000),
     skipLimit: num('SKIP_LIMIT', 5),
     skipWindowMs: num('SKIP_WINDOW_MS', 60_000),

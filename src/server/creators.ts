@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import { creatorEarnings, normalizeCreatorCode, parseCreatorCommissionRate } from '../shared/creator';
+import { DebouncedFile } from './persist';
 
 export type CreatorRow = {
   code: string;
@@ -40,13 +40,19 @@ export class CreatorBook {
   private salt = crypto.randomBytes(16).toString('hex');
   private day = '';
   private codes: StoredCode[] = [];
+  private readonly disk: DebouncedFile | null;
 
   constructor(
     private readonly now: () => number,
     private readonly file?: string,
   ) {
+    this.disk = file ? new DebouncedFile(file) : null;
     this.day = dayKey(this.now());
     this.load();
+  }
+
+  flush(): Promise<void> {
+    return this.disk?.flush() ?? Promise.resolve();
   }
 
   has(code: string): boolean {
@@ -195,16 +201,9 @@ export class CreatorBook {
   }
 
   private save() {
-    if (!this.file) return;
+    if (!this.disk) return;
     const stored: Stored = { salt: this.salt, day: this.day, codes: this.codes };
-    try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(stored));
-      fs.renameSync(tmp, this.file);
-    } catch {
-      /* the counts stay in memory when the disk is read-only */
-    }
+    this.disk.write(JSON.stringify(stored));
   }
 }
 

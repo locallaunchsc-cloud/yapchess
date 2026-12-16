@@ -22,13 +22,14 @@ describe('clips', () => {
     expect(readClipUsed('nope', device)).toBe(0);
   });
 
-  it('mirrors the higher count and does not store the device id', () => {
+  it('mirrors the higher count and does not store the device id', async () => {
     const anon = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'yap-clips-')), 'clips.json');
     const book = new ClipAllowance(file);
     expect(book.note(anon, 1)).toBe(1);
     expect(book.note(anon, 0)).toBe(1);
     expect(book.increment(anon)).toBe(2);
+    await book.flush();
     const again = new ClipAllowance(file);
     expect(again.note(anon, 0)).toBe(2);
     expect(fs.readFileSync(file, 'utf8')).not.toContain(anon);
