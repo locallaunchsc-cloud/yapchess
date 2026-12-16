@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkoutMetadata, normalizeCreatorCode } from '../src/shared/creator';
+import { checkoutMetadata, creatorEarnings, normalizeCreatorCode, CREATOR_COMMISSION_RATE } from '../src/shared/creator';
+import { loadConfig } from '../src/server/config';
 import { CreatorBook } from '../src/server/creators';
 import { startServer } from '../src/server/create-server';
 import { createTestLobby } from './helpers';
@@ -12,9 +13,25 @@ describe('creator codes', () => {
     expect(normalizeCreatorCode(' queen! ')).toBe('QUEEN');
     expect(normalizeCreatorCode('ab')).toBeNull();
     expect(normalizeCreatorCode('../etc')).toBe('ETC');
-    expect(checkoutMetadata('queen')).toEqual({ ref: 'QUEEN' });
+    expect(checkoutMetadata('queen')).toEqual({
+      ref: 'QUEEN',
+      commission_rate: '0.5',
+      commission_recurring: 'true',
+      commission_basis: 'gross',
+    });
+    expect(checkoutMetadata('queen', 0.25).commission_rate).toBe('0.25');
     expect(checkoutMetadata('no')).toEqual({});
     expect(checkoutMetadata(null)).toEqual({});
+    expect(CREATOR_COMMISSION_RATE).toBe(0.5);
+    expect(creatorEarnings(2000)).toBe(1000);
+    expect(creatorEarnings(2000, 0.5)).toBe(1000);
+    const previous = process.env.CREATOR_COMMISSION_RATE;
+    process.env.CREATOR_COMMISSION_RATE = '0.5';
+    expect(loadConfig().creatorCommissionRate).toBe(0.5);
+    process.env.CREATOR_COMMISSION_RATE = '2';
+    expect(loadConfig().creatorCommissionRate).toBe(0.5);
+    if (previous === undefined) delete process.env.CREATOR_COMMISSION_RATE;
+    else process.env.CREATOR_COMMISSION_RATE = previous;
   });
 
   it('counts a browser once per day and does not store the raw id', () => {
@@ -35,12 +52,18 @@ describe('creator codes', () => {
 
     now = Date.parse('2026-12-17T12:00:00Z');
     book.visit('QUEEN', 'player-aaaaaaaa');
-    book.noteCheckout('QUEEN');
+    book.noteCheckout('QUEEN', 2000);
     const second = book.snapshot()[0];
     expect(second?.visits).toBe(2);
     expect(second?.players).toBe(1);
     expect(second?.checkouts).toBe(1);
-    expect(book.csv('https://yapchess.onrender.com')).toContain('https://yapchess.onrender.com/?ref=QUEEN');
+    expect(second?.grossCents).toBe(2000);
+    expect(creatorEarnings(second?.grossCents ?? 0)).toBe(1000);
+    const csv = book.csv('https://yapchess.onrender.com', 0.5);
+    expect(csv).toContain('https://yapchess.onrender.com/?ref=QUEEN');
+    expect(csv).toContain('20.00');
+    expect(csv).toContain('10.00');
+    expect(csv).toContain('0.5');
   });
 
   it('attributes a known code on hello and on the game', () => {
@@ -91,6 +114,7 @@ describe('creator codes', () => {
       const html = await created.text();
       expect(created.status).toBe(200);
       expect(html).toContain(`Created ${code}`);
+      expect(html).toContain('50% of the gross subscription');
       expect(html).toContain(`http://127.0.0.1/?ref=${code}`);
       expect(html).not.toContain('test-token');
       const cookie = created.headers.get('set-cookie') ?? '';

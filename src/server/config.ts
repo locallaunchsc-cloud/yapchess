@@ -1,3 +1,4 @@
+import { CREATOR_COMMISSION_RATE, parseCreatorCommissionRate } from '../shared/creator';
 import type { IceServer } from '../shared/types';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
@@ -20,6 +21,8 @@ export type AppConfig = {
   publicUrl: string;
   testHooks: boolean;
   statsToken: string;
+  /** Share of gross subscription revenue for a creator code. 0.5 means 50%. */
+  creatorCommissionRate: number;
   logLevel: LogLevel;
   clientDir: string;
   nodeEnv: string;
@@ -81,6 +84,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     publicUrl: (process.env.PUBLIC_URL || '').replace(/\/$/, ''),
     testHooks: process.env.ENABLE_TEST_HOOKS === '1' || process.env.ENABLE_TEST_HOOKS === 'true',
     statsToken: (process.env.STATS_TOKEN || '').trim(),
+    creatorCommissionRate: parseCreatorCommissionRate(process.env.CREATOR_COMMISSION_RATE, CREATOR_COMMISSION_RATE),
     logLevel,
     clientDir: process.env.CLIENT_DIR || 'dist/client',
     nodeEnv: process.env.NODE_ENV || 'development',

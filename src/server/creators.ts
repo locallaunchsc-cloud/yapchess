@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeCreatorCode } from '../shared/creator';
+import { creatorEarnings, normalizeCreatorCode, parseCreatorCommissionRate } from '../shared/creator';
 
 export type CreatorRow = {
   code: string;
@@ -11,6 +11,8 @@ export type CreatorRow = {
   players: number;
   games: number;
   checkouts: number;
+  /** Gross subscription amount attributed to this code, in cents. */
+  grossCents: number;
 };
 
 type StoredCode = CreatorRow & { playerHashes: string[]; seenToday: string[] };
@@ -65,6 +67,7 @@ export class CreatorBook {
       players: 0,
       games: 0,
       checkouts: 0,
+      grossCents: 0,
       playerHashes: [],
       seenToday: [],
     });
@@ -97,11 +100,12 @@ export class CreatorBook {
     this.save();
   }
 
-  /** Called when Stripe Checkout is completed for this code. */
-  noteCheckout(rawCode: string) {
+  /** Called when a subscription payment lands. `grossCents` is the full charge, before the commission. */
+  noteCheckout(rawCode: string, grossCents: number) {
     const entry = this.entry(rawCode);
-    if (!entry) return;
+    if (!entry || !Number.isInteger(grossCents) || grossCents < 0) return;
     entry.checkouts += 1;
+    entry.grossCents += grossCents;
     this.save();
   }
 
@@ -115,16 +119,30 @@ export class CreatorBook {
       players: entry.players,
       games: entry.games,
       checkouts: entry.checkouts,
+      grossCents: entry.grossCents,
     }));
   }
 
-  csv(publicUrl: string): string {
+  csv(publicUrl: string, rate: number): string {
     const origin = publicUrl.replace(/\/$/, '');
-    const lines = ['code,label,visits,players,games,checkouts,created,link'];
+    const lines = ['code,label,visits,players,games,checkouts,gross,commission_rate,earnings,created,link'];
     for (const row of this.snapshot()) {
       const link = `${origin}/?ref=${row.code}`;
+      const earnings = creatorEarnings(row.grossCents, rate);
       lines.push(
-        [row.code, row.label, String(row.visits), String(row.players), String(row.games), String(row.checkouts), row.createdAt, link]
+        [
+          row.code,
+          row.label,
+          String(row.visits),
+          String(row.players),
+          String(row.games),
+          String(row.checkouts),
+          money(row.grossCents),
+          String(parseCreatorCommissionRate(rate)),
+          money(earnings),
+          row.createdAt,
+          link,
+        ]
           .map(csvCell)
           .join(','),
       );
@@ -164,6 +182,7 @@ export class CreatorBook {
             players: numberOrZero(item.players),
             games: numberOrZero(item.games),
             checkouts: numberOrZero(item.checkouts),
+            grossCents: numberOrZero(item.grossCents),
             playerHashes: stringList(item.playerHashes),
             seenToday: stringList(item.seenToday),
           }];
@@ -196,6 +215,10 @@ function numberOrZero(value: unknown): number {
 function stringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === 'string').slice(0, 20_000);
+}
+
+function money(cents: number): string {
+  return (cents / 100).toFixed(2);
 }
 
 function csvCell(value: string): string {

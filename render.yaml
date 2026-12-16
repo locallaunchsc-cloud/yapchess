@@ -21,3 +21,5 @@ services:
         sync: false
       - key: STATS_TOKEN
         sync: false
+      - key: CREATOR_COMMISSION_RATE
+        value: "0.5"

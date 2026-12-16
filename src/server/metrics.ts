@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { commissionPercentLabel, creatorEarnings } from '../shared/creator';
 import type { CreatorRow } from './creators';
 
 export const FEATURES = ['skill', 'rooms', 'clips', 'review'] as const;
@@ -252,15 +253,17 @@ function pct(rate: number | null): string {
 
 export function renderStatsPage(
   stats: StatsSnapshot,
-  opts: { error?: string; notice?: string; creators?: CreatorRow[]; publicUrl?: string } = {},
+  opts: { error?: string; notice?: string; creators?: CreatorRow[]; publicUrl?: string; commissionRate?: number } = {},
 ): string {
   const error = opts.error ?? '';
   const notice = opts.notice ?? '';
   const origin = (opts.publicUrl ?? '').replace(/\/$/, '');
   const creators = opts.creators ?? [];
+  const rateLabel = commissionPercentLabel(opts.commissionRate);
   const creatorRows = creators.map((row) => {
     const link = `${origin}/?ref=${encodeURIComponent(row.code)}`;
-    return `<tr><td>${esc(row.code)}</td><td>${esc(row.label)}</td><td>${row.visits}</td><td>${row.players}</td><td>${row.games}</td><td>${row.checkouts}</td><td><a href="${esc(link)}">${esc(link)}</a></td></tr>`;
+    const earnings = creatorEarnings(row.grossCents, opts.commissionRate);
+    return `<tr><td>${esc(row.code)}</td><td>${esc(row.label)}</td><td>${row.visits}</td><td>${row.players}</td><td>${row.games}</td><td>${row.checkouts}</td><td>${money(row.grossCents)}</td><td>${money(earnings)}</td><td><a href="${esc(link)}">${esc(link)}</a></td></tr>`;
   });
   const rows = [...stats.history].reverse().map((day) => {
     const avg = day.finished > 0 ? `${Math.round(day.lengthMs / day.finished / 1000)}s` : '—';
@@ -306,16 +309,21 @@ ${notice ? `<p class="ok">${esc(notice)}</p>` : ''}
 <table><thead><tr><th>Day</th><th>Started</th><th>Finished</th><th>Players</th><th>Returned</th><th>Avg</th><th>Skill/rooms/clips/review</th></tr></thead>
 <tbody>${rows.join('') || '<tr><td colspan="7">No earlier days on this server yet.</td></tr>'}</tbody></table>
 <h2>Creator codes</h2>
-<p>Share <code>/?ref=CODE</code>. The browser stores it for Stripe Checkout metadata. Checkouts stay at zero until payments exist.</p>
+<p>Share <code>/?ref=CODE</code>. The browser stores it for Stripe Checkout. Creators earn ${rateLabel} of the gross subscription, and that share recurs on renewal.</p>
 <form class="inline" method="post" action="/stats/codes" autocomplete="off">
   <label>Code <input name="code" required minlength="3" maxlength="16" pattern="[A-Za-z0-9]+" placeholder="QUEEN"></label>
   <label>Name <input name="label" maxlength="40" placeholder="Creator name"></label>
   <button type="submit">Create code</button>
   <a class="csv" href="/stats/creators.csv">Download CSV</a>
 </form>
-<table><thead><tr><th>Code</th><th>Name</th><th>Visits</th><th>Players</th><th>Games</th><th>Checkouts</th><th>Link</th></tr></thead>
-<tbody>${creatorRows.join('') || '<tr><td colspan="7">No creator codes yet.</td></tr>'}</tbody></table>
+<table><thead><tr><th>Code</th><th>Name</th><th>Visits</th><th>Players</th><th>Games</th><th>Checkouts</th><th>Gross</th><th>Earnings (${rateLabel})</th><th>Link</th></tr></thead>
+<tbody>${creatorRows.join('') || '<tr><td colspan="9">No creator codes yet.</td></tr>'}</tbody></table>
 </main></body></html>`;
+}
+
+function money(cents: number): string {
+  const abs = Math.abs(cents);
+  return `$${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}`;
 }
 
 function esc(value: string): string {

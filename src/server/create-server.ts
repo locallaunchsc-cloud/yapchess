@@ -80,7 +80,13 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
   });
 
   const statsPage = (notice = '', error = '') =>
-    renderStatsPage(metrics.snapshot(), { notice, error, creators: creators.snapshot(), publicUrl: config.publicUrl });
+    renderStatsPage(metrics.snapshot(), {
+      notice,
+      error,
+      creators: creators.snapshot(),
+      publicUrl: config.publicUrl,
+      commissionRate: config.creatorCommissionRate,
+    });
   const grantStats = (res: express.Response) => {
     const secure = config.publicUrl.startsWith('https://');
     res.setHeader(
@@ -153,7 +159,7 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
     }
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="yapchess-creators.csv"');
-    res.send(creators.csv(config.publicUrl || `${req.protocol}://${req.get('host') ?? ''}`));
+    res.send(creators.csv(config.publicUrl || `${req.protocol}://${req.get('host') ?? ''}`, config.creatorCommissionRate));
   });
 
   app.get('/config.json', (_req, res) => {
