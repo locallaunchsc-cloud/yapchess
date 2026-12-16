@@ -112,6 +112,11 @@ async function main() {
     logLevel: 'error',
     maxPerIp: 200,
     skipLimit: 20,
+    meteredDomain: '',
+    meteredSecretKey: '',
+    turnUrls: [],
+    turnUsername: '',
+    turnCredential: '',
   });
   const bots: Bot[] = [];
   const sockets: Socket[] = [];

@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import type { IceServer } from '../src/shared/types';
+import { METERED_TURN_URLS, type TurnClient, type TurnIssue } from '../src/server/turn';
 import { createTestLobby, eventsOf } from './helpers';
+
+async function settle() {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+}
+
+function iceFrom(
+  events: { id: string; event: string; payload: Record<string, unknown> }[],
+  id: string,
+): IceServer[] {
+  const payload = eventsOf(events, id, 'matched').at(-1)?.payload;
+  return Array.isArray(payload?.iceServers) ? (payload.iceServers as IceServer[]) : [];
+}
 
 function pair(partial: Parameters<typeof createTestLobby>[0] = {}) {
   const ctx = createTestLobby(partial);
@@ -181,6 +195,156 @@ describe('matchmaking', () => {
     expect(again?.blackId).toBe(white.id);
     expect(again?.fen).toContain('rnbqkbnr/pppppppp');
     expect(again?.whiteMs).toBe(300_000);
+  });
+
+  it('gives both players one Metered credential and deletes it when the game ends', async () => {
+    const secret = 'metered-secret-key-do-not-leak';
+    const password = 'per-game-password';
+    const revoked: string[] = [];
+    const turn: TurnClient = {
+      mode: 'metered',
+      async issue(label) {
+        return { ok: true, username: `user-${label}`, password };
+      },
+      revoke(username) {
+        revoked.push(username);
+      },
+    };
+    const { lobby, events, lines } = createTestLobby(
+      {
+        meteredDomain: 'https://yap.metered.live/',
+        meteredSecretKey: secret,
+        turnUrls: ['turn:static.example:3478'],
+        turnUsername: 'static-user',
+        turnCredential: 'static-turn-password',
+      },
+      { turn },
+    );
+    const white = lobby.hello('sock-a', { nickname: 'Ada' }).session;
+    const black = lobby.hello('sock-b', { nickname: 'Bea' }).session;
+    lobby.queue(white.id, '5', 'listen');
+    lobby.queue(black.id, '5', 'listen');
+    expect(eventsOf(events, white.id, 'matched')).toHaveLength(0);
+    await settle();
+
+    const whiteIce = iceFrom(events, white.id);
+    const blackIce = iceFrom(events, black.id);
+    expect(blackIce).toEqual(whiteIce);
+    const username = whiteIce.find((server) => server.username)?.username;
+    expect(username).toMatch(/^user-/);
+    expect(whiteIce.map((server) => server.urls)).toEqual([
+      ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'],
+      ...METERED_TURN_URLS,
+    ]);
+    expect(whiteIce.filter((server) => server.credential).every((server) => server.credential === password)).toBe(true);
+    expect(JSON.stringify(whiteIce)).not.toContain('static-turn-password');
+    expect(JSON.stringify(events)).not.toContain(secret);
+    expect(lines.join('\n')).not.toContain(secret);
+    expect(lines.join('\n')).not.toContain(password);
+
+    lobby.resign(white.id);
+    lobby.resign(white.id);
+    expect(revoked).toEqual([username]);
+
+    lobby.next(black.id);
+    expect(revoked).toEqual([username]);
+  });
+
+  it('falls back to static TURN inside the match when Metered fails', async () => {
+    const secret = 'metered-secret-key-do-not-leak';
+    const turn: TurnClient = {
+      mode: 'metered',
+      async issue() {
+        return { ok: false, reason: 'http', status: 503 };
+      },
+      revoke() {
+        throw new Error('revoke should not run');
+      },
+    };
+    const { lobby, events, lines } = createTestLobby(
+      {
+        meteredDomain: 'yap.metered.live',
+        meteredSecretKey: secret,
+        turnUrls: ['turn:static.example:3478'],
+        turnUsername: 'static-user',
+        turnCredential: 'static-turn-password',
+      },
+      { turn },
+    );
+    const white = lobby.hello('sock-a', { nickname: 'Ada' }).session;
+    const black = lobby.hello('sock-b', { nickname: 'Bea' }).session;
+    lobby.queue(white.id, '5', 'listen');
+    lobby.queue(black.id, '5', 'listen');
+    await settle();
+    const ice = iceFrom(events, white.id);
+    expect(ice).toContainEqual({
+      urls: ['turn:static.example:3478'],
+      username: 'static-user',
+      credential: 'static-turn-password',
+    });
+    expect(JSON.stringify(ice)).not.toContain('global.relay.metered.ca');
+    expect(iceFrom(events, black.id)).toEqual(ice);
+    expect(lines.join('\n')).not.toContain(secret);
+    expect(lines.join('\n')).not.toContain('static-turn-password');
+    expect(lobby.stats().gamesInProgress).toBe(1);
+  });
+
+  it('deletes a credential that arrives after the game has already ended', async () => {
+    let resolveIssue: (value: TurnIssue) => void = () => {};
+    const pending = new Promise<TurnIssue>((resolve) => {
+      resolveIssue = resolve;
+    });
+    const revoked: string[] = [];
+    const turn: TurnClient = {
+      mode: 'metered',
+      issue: () => pending,
+      revoke(username) {
+        revoked.push(username);
+      },
+    };
+    const { lobby, events } = createTestLobby(
+      { meteredDomain: 'yap.metered.live', meteredSecretKey: 'metered-secret-key-do-not-leak' },
+      { turn },
+    );
+    const white = lobby.hello('sock-a', { nickname: 'Ada' }).session;
+    const black = lobby.hello('sock-b', { nickname: 'Bea' }).session;
+    lobby.queue(white.id, '5', 'listen');
+    lobby.queue(black.id, '5', 'listen');
+    lobby.resign(white.id);
+    expect(revoked).toEqual([]);
+    expect(eventsOf(events, white.id, 'matched')).toHaveLength(0);
+    resolveIssue({ ok: true, username: 'late-user', password: 'late-pass' });
+    await settle();
+    expect(revoked).toEqual(['late-user']);
+    expect(JSON.stringify(events)).not.toContain('late-pass');
+    expect(eventsOf(events, white.id, 'matched')).toHaveLength(1);
+    expect(eventsOf(events, black.id, 'game_over')).toHaveLength(1);
+  });
+
+  it('still matches when the Metered client throws', async () => {
+    const secret = 'metered-secret-key-do-not-leak';
+    const turn: TurnClient = {
+      mode: 'metered',
+      async issue() {
+        throw new Error(`boom ${secret}`);
+      },
+      revoke() {
+        throw new Error('revoke should not run');
+      },
+    };
+    const { lobby, events, lines } = createTestLobby(
+      { meteredDomain: 'yap.metered.live', meteredSecretKey: secret },
+      { turn },
+    );
+    const white = lobby.hello('sock-a', { nickname: 'Ada' }).session;
+    const black = lobby.hello('sock-b', { nickname: 'Bea' }).session;
+    lobby.queue(white.id, '5', 'voice');
+    lobby.queue(black.id, '5', 'voice');
+    await settle();
+    expect(eventsOf(events, white.id, 'matched')).toHaveLength(1);
+    expect(JSON.stringify(iceFrom(events, white.id))).not.toContain('turn:');
+    expect(lines.join('\n')).not.toContain(secret);
+    expect(lobby.invariants()).toEqual([]);
   });
 
   it('issues a fresh session when the token is unknown', () => {

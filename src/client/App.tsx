@@ -4,8 +4,9 @@ import { randomNickname } from '../shared/names';
 import { soundFor } from '../shared/sounds';
 import { nextStreak } from '../shared/streak';
 import { timeControlBlurb } from '../shared/time';
-import type { GameView, LobbyStats, SessionInfo, TimeControlId, VoiceMode } from '../shared/types';
+import type { GameView, IceServer, LobbyStats, SessionInfo, TimeControlId, VoiceMode } from '../shared/types';
 import { friendlyMicError, micAvailable, unlockAudio, useSpeaking } from './audio';
+import { chooseIce, shouldRestartVoice } from './ice';
 import { loadBoardTheme, saveBoardTheme, type BoardThemeId } from './board-theme';
 import { isPromotion, playMove, type Promotion } from './chess-ui';
 import { GameScreen } from './GameScreen';
@@ -89,7 +90,8 @@ export function App() {
   const streakKey = useRef<string | null>(null);
   const joinOnce = useRef(false);
   const beginRef = useRef<(action: Action) => void>(() => {});
-  const startVoiceRef = useRef<(game: GameView) => void>(() => {});
+  const startVoiceRef = useRef<(game: GameView, ice?: IceServer[]) => void>(() => {});
+  const iceRef = useRef<IceServer[] | null>(null);
 
   const speakingYou = useSpeaking(localStream, 0);
   const speakingOpp = useSpeaking(remoteStream, remoteBump);
@@ -140,17 +142,18 @@ export function App() {
     setStreak(value);
   }
 
-  function startVoice(next: GameView) {
+  function startVoice(next: GameView, ice?: IceServer[]) {
     const queued = signalQueueRef.current.splice(0);
     voiceRef.current?.close();
-    const ice = sessionRef.current?.iceServers ?? [{ urls: 'stun:stun.l.google.com:19302' }];
+    const servers = chooseIce(ice, iceRef.current, sessionRef.current?.iceServers);
+    if (ice && ice.length > 0) iceRef.current = ice;
     const local = next.yourVoice === 'voice' ? localStreamRef.current : null;
     if (local) {
       for (const track of local.getAudioTracks()) track.enabled = !mutedRef.current;
     }
     const voice = new VoiceSession({
       polite: next.yourColor === 'b',
-      iceServers: ice,
+      iceServers: servers,
       localStream: local,
       send: (message) => socketRef.current?.emit('signal', message),
       onPhase: (nextPhase) => setVoicePhase(nextPhase),
@@ -261,7 +264,7 @@ export function App() {
       setInviteCode(null);
       setPhase('lobby');
     });
-    socket.on('matched', (payload: { game: GameView; freshVoice?: boolean }) => {
+    socket.on('matched', (payload: { game: GameView; freshVoice?: boolean; iceServers?: IceServer[] }) => {
       premoveRef.current = null;
       setPremove(null);
       setPendingPromo(null);
@@ -269,13 +272,15 @@ export function App() {
       setReactions([]);
       setOpponentMuted(false);
       adopt(payload.game);
-      if (payload.freshVoice !== false) startVoiceRef.current(payload.game);
+      if (shouldRestartVoice(payload.freshVoice, payload.iceServers, iceRef.current)) {
+        startVoiceRef.current(payload.game, payload.iceServers);
+      }
       playSound('start');
     });
-    socket.on('state', (payload: { game: GameView }) => {
+    socket.on('state', (payload: { game: GameView; iceServers?: IceServer[] }) => {
       const hadVoice = Boolean(voiceRef.current);
       adopt(payload.game);
-      if (!hadVoice) startVoiceRef.current(payload.game);
+      if (!hadVoice) startVoiceRef.current(payload.game, payload.iceServers);
     });
     socket.on('moved', (payload: { game: GameView; san: string; flags: string }) => {
       adopt(payload.game);
@@ -314,9 +319,9 @@ export function App() {
       setGraceUntil(null);
       setToast('They’re back.');
     });
-    socket.on('voice_restart', () => {
+    socket.on('voice_restart', (payload?: { iceServers?: IceServer[] }) => {
       const current = gameRef.current;
-      if (current) startVoiceRef.current(current);
+      if (current) startVoiceRef.current(current, payload?.iceServers);
     });
     socket.on('peer_voice', (payload: { muted?: boolean; mode?: VoiceMode }) => {
       setOpponentMuted(payload.muted === true);

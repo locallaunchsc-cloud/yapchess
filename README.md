@@ -57,7 +57,16 @@ WebKit needs the system libraries from `install-deps`, including GStreamer. With
 
 Voice is peer-to-peer. The server only forwards signaling. Google STUN is on by default, which is enough for many laptops. Phones on carrier NAT usually need TURN.
 
-Set these on the host. Do not commit real credentials.
+Preferred: a Metered credential minted when two players are matched and deleted when that game ends (resign, checkmate, timeout, disconnect, next stranger, or abort). It also expires after three hours if the delete call does not get through. Both browsers get that username and password in the match payload, with Google STUN and Metered's global TURN addresses. `/config.json` stays STUN-only.
+
+```bash
+METERED_DOMAIN=yourapp.metered.live
+METERED_SECRET_KEY=
+```
+
+Do not commit the secret. A new Metered credential can take up to a couple of minutes to propagate, so a relay candidate may not appear for the first minute or two of a game. The game still starts immediately.
+
+If `METERED_DOMAIN` or `METERED_SECRET_KEY` is unset, or Metered does not answer within about three seconds, the match uses the static TURN account below when those three are set. That fallback is only inside the match payload. Matching still happens if both are missing.
 
 ```bash
 TURN_URLS=turn:your-turn-host:3478?transport=udp,turn:your-turn-host:3478?transport=tcp
@@ -75,13 +84,13 @@ TURN bandwidth is the cost that grows if the app gets popular. The chess server 
 
 Any host that runs a single long-lived Node process and supports WebSockets works. Serverless platforms that freeze the process will drop games.
 
-Fly.io: `fly launch --no-deploy` then `fly secrets set PUBLIC_URL=https://your-app.fly.dev TURN_URLS=... TURN_USERNAME=... TURN_CREDENTIAL=...` and `fly deploy`. `fly.toml` keeps a machine awake. Confirm `PORT` is what Fly injects (it is) and the health check path is `/health`.
+Fly.io: `fly launch --no-deploy` then `fly secrets set PUBLIC_URL=https://your-app.fly.dev METERED_DOMAIN=yourapp.metered.live METERED_SECRET_KEY=...` and `fly deploy`. `fly.toml` keeps a machine awake. Confirm `PORT` is what Fly injects (it is) and the health check path is `/health`.
 
-Render: the `render.yaml` blueprint uses the Dockerfile. Set `PUBLIC_URL` and the TURN variables in the dashboard. Use a plan that does not spin the service down while people are playing.
+Render: the `render.yaml` blueprint uses the Dockerfile. Set `PUBLIC_URL`, `METERED_DOMAIN`, and `METERED_SECRET_KEY` in the dashboard. The static `TURN_*` variables are the fallback. Use a plan that does not spin the service down while people are playing.
 
 Railway: point it at the Dockerfile, set the same variables, and give the service a public https domain.
 
-Then open `/health` and confirm `ok: true`. `turn: true` means TURN credentials were loaded.
+Then open `/health` and confirm `ok: true`. `turnMode` is `metered`, `static`, or `none`. `turn: true` means one of those TURN paths is configured. Neither field includes a secret.
 
 ## Environment
 
@@ -97,7 +106,8 @@ See [`.env.example`](.env.example).
 | `SESSION_IDLE_MS` | When to forget a disconnected lobby session. |
 | `MAX_PER_IP` | Socket cap per IP so one NAT can't fill the process. |
 | `STUN_URLS` | Public STUN. Defaults to Google. |
-| `TURN_URLS` / `TURN_USERNAME` / `TURN_CREDENTIAL` | Optional TURN. |
+| `METERED_DOMAIN` / `METERED_SECRET_KEY` | Per-game TURN credentials. The secret never leaves the server. |
+| `TURN_URLS` / `TURN_USERNAME` / `TURN_CREDENTIAL` | Fallback TURN, sent only to the two players in a match. |
 | `ENABLE_TEST_HOOKS` | Leave off. Enables `/debug/invariants` and a test-only board position hook. |
 
 Logs are JSON lines on stdout: `ts`, `level`, `msg`, and the fields for that event.

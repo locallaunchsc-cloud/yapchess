@@ -72,10 +72,16 @@ describe('socket server', () => {
       testHooks: true,
       graceMs: 400,
       flexWaitMs: 5_000,
+      meteredDomain: '',
+      meteredSecretKey: '',
+      turnUrls: [],
+      turnUsername: '',
+      turnCredential: '',
     });
     running.push(server);
     const health = await fetch(`${server.url}/health`).then((response) => response.json());
     expect(health.ok).toBe(true);
+    expect(health.turnMode).toBe('none');
     expect(health.playersOnline).toBe(0);
 
     const clients = await Promise.all(Array.from({ length: 20 }, () => connect(server.url)));
@@ -138,7 +144,17 @@ describe('socket server', () => {
   });
 
   it('treats an unknown token as a new visit after a restart', async () => {
-    const first = await startServer({ port: 0, host: '127.0.0.1', logLevel: 'error', graceMs: 400 });
+    const first = await startServer({
+      port: 0,
+      host: '127.0.0.1',
+      logLevel: 'error',
+      graceMs: 400,
+      meteredDomain: '',
+      meteredSecretKey: '',
+      turnUrls: [],
+      turnUsername: '',
+      turnCredential: '',
+    });
     running.push(first);
     const client = await connect(first.url, { nickname: 'Ada' });
     sockets.push(client.socket);
@@ -147,7 +163,16 @@ describe('socket server', () => {
     await first.close();
     running.pop();
 
-    const second = await startServer({ port: 0, host: '127.0.0.1', logLevel: 'error' });
+    const second = await startServer({
+      port: 0,
+      host: '127.0.0.1',
+      logLevel: 'error',
+      meteredDomain: '',
+      meteredSecretKey: '',
+      turnUrls: [],
+      turnUsername: '',
+      turnCredential: '',
+    });
     running.push(second);
     const again = await connect(second.url, {
       playerId: identity.playerId,

@@ -15,6 +15,8 @@ export type AppConfig = {
   turnUrls: string[];
   turnUsername: string;
   turnCredential: string;
+  meteredDomain: string;
+  meteredSecretKey: string;
   publicUrl: string;
   testHooks: boolean;
   logLevel: LogLevel;
@@ -41,6 +43,22 @@ function list(name: string, fallback: string[]): string[] {
 
 const LEVELS: LogLevel[] = ['debug', 'info', 'warn', 'error'];
 
+export type TurnMode = 'metered' | 'static' | 'none';
+
+/** Host only, so a pasted URL cannot smuggle a path, query, or userinfo. */
+export function normalizeMeteredDomain(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const url = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
+    if (url.username || url.password) return '';
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+    return url.host;
+  } catch {
+    return '';
+  }
+}
+
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const logRaw = process.env.LOG_LEVEL;
   const logLevel: LogLevel = LEVELS.includes(logRaw as LogLevel) ? (logRaw as LogLevel) : 'info';
@@ -57,18 +75,29 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     turnUrls: list('TURN_URLS', []),
     turnUsername: process.env.TURN_USERNAME || '',
     turnCredential: process.env.TURN_CREDENTIAL || '',
+    meteredDomain: normalizeMeteredDomain(process.env.METERED_DOMAIN || ''),
+    meteredSecretKey: (process.env.METERED_SECRET_KEY || '').trim(),
     publicUrl: (process.env.PUBLIC_URL || '').replace(/\/$/, ''),
     testHooks: process.env.ENABLE_TEST_HOOKS === '1' || process.env.ENABLE_TEST_HOOKS === 'true',
     logLevel,
     clientDir: process.env.CLIENT_DIR || 'dist/client',
     nodeEnv: process.env.NODE_ENV || 'development',
   };
-  return { ...base, ...overrides };
+  const config = { ...base, ...overrides };
+  config.meteredDomain = normalizeMeteredDomain(config.meteredDomain);
+  config.meteredSecretKey = config.meteredSecretKey.trim();
+  return config;
 }
 
-export function iceServersFrom(config: AppConfig): IceServer[] {
-  const servers: IceServer[] = [];
-  if (config.stunUrls.length > 0) servers.push({ urls: config.stunUrls });
+/** STUN only. Safe to put on /config.json and the public session payload. */
+export function publicIceServers(config: AppConfig): IceServer[] {
+  if (config.stunUrls.length > 0) return [{ urls: config.stunUrls }];
+  return [{ urls: 'stun:stun.l.google.com:19302' }];
+}
+
+/** Static TURN fallback used only inside a match payload, never on /config.json. */
+export function staticIceServers(config: AppConfig): IceServer[] {
+  const servers = publicIceServers(config);
   if (config.turnUrls.length > 0 && config.turnUsername && config.turnCredential) {
     servers.push({
       urls: config.turnUrls,
@@ -76,10 +105,19 @@ export function iceServersFrom(config: AppConfig): IceServer[] {
       credential: config.turnCredential,
     });
   }
-  if (servers.length === 0) servers.push({ urls: 'stun:stun.l.google.com:19302' });
   return servers;
 }
 
+export function iceServersFrom(config: AppConfig): IceServer[] {
+  return publicIceServers(config);
+}
+
+export function turnMode(config: AppConfig): TurnMode {
+  if (config.meteredDomain && config.meteredSecretKey) return 'metered';
+  if (config.turnUrls.length > 0 && config.turnUsername && config.turnCredential) return 'static';
+  return 'none';
+}
+
 export function turnConfigured(config: AppConfig): boolean {
-  return Boolean(config.turnUrls.length > 0 && config.turnUsername && config.turnCredential);
+  return turnMode(config) !== 'none';
 }

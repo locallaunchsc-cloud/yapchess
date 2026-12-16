@@ -5,7 +5,7 @@ import { createServer as createHttp, type Server as HttpServer } from 'node:http
 import { Server } from 'socket.io';
 import { isTimeControl } from '../shared/time';
 import type { TimeControlId, VoiceMode } from '../shared/types';
-import { loadConfig, turnConfigured, type AppConfig } from './config';
+import { loadConfig, turnConfigured, turnMode, type AppConfig } from './config';
 import { Lobby } from './lobby';
 import { createLogger, type Logger } from './logger';
 import { systemScheduler } from './scheduler';
@@ -69,6 +69,7 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
       uptime: process.uptime(),
       ...lobby.stats(),
       turn: turnConfigured(config),
+      turnMode: turnMode(config),
     });
   });
 
@@ -101,10 +102,14 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
   if (config.nodeEnv === 'production' && !config.publicUrl) {
     log.warn('public_url_missing', { msg: 'Set PUBLIC_URL so invite links and social previews use the real origin.' });
   }
-  if (!turnConfigured(config)) {
-    log.info('stun_only', { stun: config.stunUrls, hint: 'Set TURN_URLS, TURN_USERNAME, and TURN_CREDENTIAL for mobile networks.' });
+  const mode = turnMode(config);
+  if (mode === 'none') {
+    log.info('stun_only', {
+      stun: config.stunUrls,
+      hint: 'Set METERED_DOMAIN and METERED_SECRET_KEY, or TURN_URLS with TURN_USERNAME and TURN_CREDENTIAL, for mobile networks.',
+    });
   } else {
-    log.info('turn_enabled', { urls: config.turnUrls.length });
+    log.info('turn_enabled', { turnMode: mode });
   }
 
   if (listen) {

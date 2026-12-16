@@ -1,8 +1,9 @@
 import type { AppConfig } from '../src/server/config';
 import { loadConfig } from '../src/server/config';
 import { Lobby } from '../src/server/lobby';
-import { createLogger } from '../src/server/logger';
+import { createLogger, type Logger } from '../src/server/logger';
 import type { Handle, Scheduler } from '../src/server/scheduler';
+import type { TurnClient } from '../src/server/turn';
 
 type Job = { at: number; fn: () => void; dead: boolean };
 
@@ -45,9 +46,10 @@ export function manualClock() {
   };
 }
 
-export function createTestLobby(partial: Partial<AppConfig> = {}) {
+export function createTestLobby(partial: Partial<AppConfig> = {}, extra: { turn?: TurnClient } = {}) {
   const clock = manualClock();
   const events: { id: string; event: string; payload: Record<string, unknown> }[] = [];
+  const lines: string[] = [];
   const config = loadConfig({
     graceMs: 5_000,
     flexWaitMs: 8_000,
@@ -58,17 +60,36 @@ export function createTestLobby(partial: Partial<AppConfig> = {}) {
     logLevel: 'error',
     port: 0,
     host: '127.0.0.1',
+    meteredDomain: '',
+    meteredSecretKey: '',
+    turnUrls: [],
+    turnUsername: '',
+    turnCredential: '',
     ...partial,
   });
+  const printed = createLogger('error');
+  const remember = (level: string, msg: string, fields?: Record<string, unknown>) => {
+    lines.push(JSON.stringify({ level, msg, ...fields }));
+  };
+  const log: Logger = {
+    debug: (msg, fields) => remember('debug', msg, fields),
+    info: (msg, fields) => remember('info', msg, fields),
+    warn: (msg, fields) => remember('warn', msg, fields),
+    error: (msg, fields) => {
+      remember('error', msg, fields);
+      printed.error(msg, fields);
+    },
+  };
   const lobby = new Lobby({
     config,
     now: clock.now,
     random: () => 0,
     schedule: clock.schedule,
-    log: createLogger('error'),
+    log,
     emit: (id, event, payload) => events.push({ id, event, payload: payload as Record<string, unknown> }),
+    turn: extra.turn,
   });
-  return { lobby, clock, events, config };
+  return { lobby, clock, events, config, lines };
 }
 
 export function eventsOf(

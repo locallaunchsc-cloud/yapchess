@@ -6,15 +6,17 @@ import {
   isEmoji,
   type Color,
   type GameView,
+  type IceServer,
   type LobbyStats,
   type SessionInfo,
   type TimeControlId,
   type VoiceMode,
 } from '../shared/types';
-import { iceServersFrom, type AppConfig } from './config';
+import { publicIceServers, staticIceServers, type AppConfig } from './config';
 import { GameRoom } from './game-room';
 import type { Logger } from './logger';
 import type { Handle, Scheduler } from './scheduler';
+import { createTurnClient, meteredIceServers, type TurnClient } from './turn';
 
 type Session = {
   id: string;
@@ -36,6 +38,8 @@ type Session = {
 
 type Outbound = { id: string; event: string; payload: unknown };
 
+type Relay = { username: string | null; ice: IceServer[]; closed: boolean };
+
 export type LobbyDeps = {
   config: AppConfig;
   now: () => number;
@@ -43,6 +47,7 @@ export type LobbyDeps = {
   schedule: Scheduler;
   log: Logger;
   emit: (playerId: string, event: string, payload: unknown) => void;
+  turn?: TurnClient;
 };
 
 const TIME_IDS: TimeControlId[] = ['1', '3', '5', '10'];
@@ -54,6 +59,8 @@ export class Lobby {
   private readonly schedule: Scheduler;
   private readonly log: Logger;
   private readonly emit: LobbyDeps['emit'];
+  private readonly turn: TurnClient;
+  private readonly relays = new Map<string, Relay>();
   private readonly sessions = new Map<string, Session>();
   private readonly bySocket = new Map<string, string>();
   private readonly queues: Record<TimeControlId, string[]> = { '1': [], '3': [], '5': [], '10': [] };
@@ -79,6 +86,7 @@ export class Lobby {
     this.schedule = deps.schedule;
     this.log = deps.log;
     this.emit = deps.emit;
+    this.turn = deps.turn ?? createTurnClient(deps.config);
   }
 
   start() {
@@ -125,7 +133,7 @@ export class Lobby {
   }
 
   iceServers() {
-    return iceServersFrom(this.config);
+    return publicIceServers(this.config);
   }
 
   inspect(playerId: string) {
@@ -241,12 +249,13 @@ export class Lobby {
         game.setNickname(session.id, session.nickname);
         game.setPresence(session.color, true, this.now());
         if (game.result && !game.endNotified) this.onGameEnded(game);
-        else this.send(session.id, 'state', { game: game.view(session.id, this.now()) });
+        else this.send(session.id, 'state', { game: game.view(session.id, this.now()), iceServers: this.iceFor(game.id) });
         const opponent = game.opponentId(session.id);
         if (opponent && wasGone) {
           this.send(opponent, 'opponent_reconnected', {});
-          this.send(session.id, 'voice_restart', {});
-          this.send(opponent, 'voice_restart', {});
+          const iceServers = this.iceFor(game.id);
+          this.send(session.id, 'voice_restart', { iceServers });
+          this.send(opponent, 'voice_restart', { iceServers });
         }
       }
     } else if (session.wantsQueue) {
@@ -812,10 +821,60 @@ export class Lobby {
     this.bind(black, game, 'b');
     this.matches += 1;
     this.log.info('matched', { gameId: game.id, timeControl: tc, mode, white: white.id, black: black.id });
+    this.relays.set(game.id, {
+      username: null,
+      ice: this.turn.mode === 'metered' ? publicIceServers(this.config) : staticIceServers(this.config),
+      closed: false,
+    });
+    if (this.turn.mode === 'metered') {
+      void this.openRelay(game, freshVoice);
+      return;
+    }
+    this.publishMatch(game, freshVoice);
+  }
+
+  private async openRelay(game: GameRoom, freshVoice: boolean) {
+    let username: string | null = null;
+    let ice = staticIceServers(this.config);
+    try {
+      const issued = await this.turn.issue(game.id);
+      if (issued.ok) {
+        username = issued.username;
+        ice = meteredIceServers(this.config, issued.username, issued.password);
+      } else {
+        this.log.warn('turn_fallback', { gameId: game.id, reason: issued.reason, status: issued.status });
+      }
+    } catch {
+      this.log.warn('turn_fallback', { gameId: game.id, reason: 'network' });
+    }
+    const slot = this.relays.get(game.id);
+    if (!slot || slot.closed) {
+      if (username) this.turn.revoke(username);
+    } else {
+      slot.username = username;
+      slot.ice = ice;
+    }
+    this.publishMatch(game, freshVoice);
+  }
+
+  private publishMatch(game: GameRoom, freshVoice: boolean) {
+    const iceServers = this.iceFor(game.id);
     const now = this.now();
-    this.send(white.id, 'matched', { game: game.view(white.id, now), freshVoice });
-    this.send(black.id, 'matched', { game: game.view(black.id, now), freshVoice });
+    this.send(game.whiteId, 'matched', { game: game.view(game.whiteId, now), freshVoice, iceServers });
+    this.send(game.blackId, 'matched', { game: game.view(game.blackId, now), freshVoice, iceServers });
     this.broadcastStats(true);
+    this.flush();
+  }
+
+  private iceFor(gameId: string): IceServer[] {
+    return this.relays.get(gameId)?.ice ?? publicIceServers(this.config);
+  }
+
+  private closeRelay(gameId: string) {
+    const slot = this.relays.get(gameId);
+    if (!slot || slot.closed) return;
+    slot.closed = true;
+    if (slot.username) this.turn.revoke(slot.username);
   }
 
   private bind(session: Session, game: GameRoom, color: Color) {
@@ -848,7 +907,10 @@ export class Lobby {
       session.gameId = null;
       session.color = null;
     }
-    if (game.whiteLeft && game.blackLeft) this.games.delete(game.id);
+    if (game.whiteLeft && game.blackLeft) {
+      this.games.delete(game.id);
+      this.relays.delete(game.id);
+    }
   }
 
   private removeFromQueue(id: string) {
@@ -887,6 +949,7 @@ export class Lobby {
   private onGameEnded(game: GameRoom) {
     if (game.endNotified) return;
     game.endNotified = true;
+    this.closeRelay(game.id);
     this.log.info('game_over', { gameId: game.id, result: game.result });
     const now = this.now();
     for (const id of [game.whiteId, game.blackId]) {
@@ -899,7 +962,9 @@ export class Lobby {
   private pushState(game: GameRoom) {
     const now = this.now();
     for (const id of [game.whiteId, game.blackId]) {
-      if (this.sessions.get(id)?.connected) this.send(id, 'state', { game: game.view(id, now) });
+      if (this.sessions.get(id)?.connected) {
+        this.send(id, 'state', { game: game.view(id, now), iceServers: this.iceFor(game.id) });
+      }
     }
   }
 
