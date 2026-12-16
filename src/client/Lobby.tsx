@@ -201,8 +201,11 @@ export function Lobby(props: Props) {
             onPieceSet={props.onPieceSet}
             onSound={props.onSound}
           />
-          <a href={BRAND.handleUrl} target="_blank" rel="noreferrer">
+          <a href={BRAND.handleUrl} target="_blank" rel="noreferrer" data-testid="tiktok-link">
             {BRAND.handle}
+          </a>
+          <a href={BRAND.threadsUrl} target="_blank" rel="noreferrer" data-testid="threads-link">
+            {BRAND.threadsLabel}
           </a>
           <a href={BRAND.bookUrl} target="_blank" rel="noreferrer" data-testid="book-link">
             {BRAND.bookTitle}

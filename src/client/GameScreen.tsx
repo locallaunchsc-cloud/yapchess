@@ -295,6 +295,12 @@ export function GameScreen(props: Props) {
           <button type="button" className="texty" data-testid="btn-block" onClick={props.onBlock}>
             Block
           </button>
+          <a href={BRAND.handleUrl} target="_blank" rel="noreferrer" data-testid="tiktok-link">
+            {BRAND.handle}
+          </a>
+          <a href={BRAND.threadsUrl} target="_blank" rel="noreferrer" data-testid="threads-link">
+            {BRAND.threadsLabel}
+          </a>
           <a href={BRAND.bookUrl} target="_blank" rel="noreferrer" data-testid="book-link">
             {BRAND.bookTitle}
           </a>

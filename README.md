@@ -2,7 +2,7 @@
 
 Random voice-chat chess. Mic on, a stranger across the board, and you talk while you play. No accounts. The default queue is still random — a 2000 can play a 400. Optional skill matching and private rooms are free, and both go through the single check in `src/shared/plus.ts` so they can sit behind YapChess+ later.
 
-The name, tagline, TikTok handle, and book link live in [`src/shared/brand.ts`](src/shared/brand.ts). Change them there and the UI, share card, and social tags follow.
+The name, tagline, TikTok (@hoodchess), Threads (@hoodchessiq), and book link live in [`src/shared/brand.ts`](src/shared/brand.ts). Change them there and the footer follows.
 
 ## Run it
 
