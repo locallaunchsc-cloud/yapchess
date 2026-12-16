@@ -19,28 +19,18 @@ export async function unlockAudio(): Promise<void> {
   }
 }
 
-export function micAvailable(): { ok: boolean; reason?: string } {
-  if (!window.isSecureContext) {
-    return { ok: false, reason: 'Voice needs a secure page. Use the https link, or play listen-only.' };
-  }
-  if (!navigator.mediaDevices?.getUserMedia) {
-    return { ok: false, reason: 'This browser has no microphone. You can still play listen-only.' };
-  }
+export function micAvailable(): { ok: true } | { ok: false; reason: 'mic.https' | 'mic.none' } {
+  if (!window.isSecureContext) return { ok: false, reason: 'mic.https' };
+  if (!navigator.mediaDevices?.getUserMedia) return { ok: false, reason: 'mic.none' };
   return { ok: true };
 }
 
-export function friendlyMicError(error: unknown): string {
+export function friendlyMicError(error: unknown): 'mic.blocked' | 'mic.missing' | 'mic.busy' | 'mic.fail' {
   const name = error instanceof DOMException ? error.name : '';
-  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-    return 'Mic is blocked. Allow it in the browser, or play listen-only and still hear them.';
-  }
-  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-    return 'No microphone found. You can still play listen-only.';
-  }
-  if (name === 'NotReadableError') {
-    return 'The microphone is busy in another app. Close it, or play listen-only.';
-  }
-  return 'Could not open the mic. You can retry or play listen-only.';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') return 'mic.blocked';
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return 'mic.missing';
+  if (name === 'NotReadableError') return 'mic.busy';
+  return 'mic.fail';
 }
 
 /** True while the stream is louder than room tone. Updates only when the boolean flips. */

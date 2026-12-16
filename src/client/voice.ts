@@ -20,7 +20,7 @@ export class VoiceSession {
   readonly pc: RTCPeerConnection;
   readonly remoteStream = new MediaStream();
   private readonly polite: boolean;
-  private readonly localStream: MediaStream | null;
+  private localStream: MediaStream | null;
   private readonly send: (message: SignalMessage) => void;
   private readonly onPhase: (phase: VoicePhase) => void;
   private readonly onRemote: () => void;
@@ -120,6 +120,26 @@ export class VoiceSession {
 
   setMuted(muted: boolean) {
     for (const track of this.localStream?.getAudioTracks() ?? []) track.enabled = !muted;
+  }
+
+  /** Adds a mic the player turned on after the call had already started. */
+  attachLocalStream(stream: MediaStream) {
+    if (this.closed) return;
+    this.localStream = stream;
+    const track = stream.getAudioTracks()[0];
+    if (!track) return;
+    const sender = this.pc.getSenders().find((item) => item.track?.kind === 'audio');
+    if (sender) {
+      void sender.replaceTrack(track);
+      return;
+    }
+    const transceiver = this.pc.getTransceivers().find((item) => item.receiver.track?.kind === 'audio');
+    if (transceiver) {
+      transceiver.direction = 'sendrecv';
+      void transceiver.sender.replaceTrack(track).then(() => this.negotiate());
+      return;
+    }
+    this.pc.addTrack(track, stream);
   }
 
   close() {

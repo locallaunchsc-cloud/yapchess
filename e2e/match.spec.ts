@@ -60,8 +60,9 @@ async function ready(page: Page) {
 }
 
 async function queueUp(page: Page) {
-  await page.getByTestId('find-match').click();
   await page.getByTestId('enable-mic').click();
+  await expect(page.getByTestId('mic-banner')).toBeHidden();
+  await page.getByTestId('find-match').click();
   await expect(page.getByTestId('queue-screen').or(page.getByTestId('board'))).toBeVisible();
 }
 
@@ -242,6 +243,7 @@ test('two strangers play a voiced game', async ({ browser }, info) => {
   await expect(white.getByTestId('board')).toBeVisible({ timeout: 15_000 });
   await expect(white.getByTestId('board')).toHaveAttribute('data-fen', fen ?? '');
 
+  await expect.poll(() => white.evaluate(() => Boolean(window.__yap))).toBe(true);
   await white.evaluate(() => window.__yap?.setFen('8/P7/8/8/4k3/8/8/4K3 w - - 0 1'));
   await expect(white.getByTestId('board')).toHaveAttribute('data-fen', /P7/);
   await white.getByTestId('square-a7').click();
@@ -251,6 +253,7 @@ test('two strangers play a voiced game', async ({ browser }, info) => {
   await white.getByTestId('promo-n').click();
   await expect(black.getByTestId('board')).toHaveAttribute('data-fen', /^N7/);
 
+  await expect.poll(() => white.evaluate(() => Boolean(window.__yap))).toBe(true);
   await white.evaluate(() => window.__yap?.setFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'));
   await expect(white.getByTestId('board')).toHaveAttribute('data-fen', /rnbqkbnr\/pppppppp/);
   await expect(white.getByTestId('board')).toHaveAttribute('data-turn', 'w');

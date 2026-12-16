@@ -1,3 +1,4 @@
+import { t, type MessageKey } from '../shared/i18n';
 import type { GameResult } from '../shared/types';
 import { readBoard } from './chess-ui';
 
@@ -32,28 +33,30 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 export function resultLine(result: GameResult): string {
-  if (result.reason === 'abandoned') return 'Abandoned';
-  if (result.winner === 'white') return 'White wins';
-  if (result.winner === 'black') return 'Black wins';
-  return 'Draw';
+  if (result.reason === 'abandoned') return t('result.abandoned');
+  if (result.winner === 'white') return t('result.white');
+  if (result.winner === 'black') return t('result.black');
+  return t('result.draw');
 }
 
+const REASONS: Record<string, MessageKey> = {
+  checkmate: 'reason.checkmate',
+  resignation: 'reason.resignation',
+  timeout: 'reason.timeout',
+  disconnect: 'reason.disconnect',
+  skip: 'reason.skip',
+  stalemate: 'reason.stalemate',
+  threefold: 'reason.threefold',
+  'fifty-move': 'reason.fifty',
+  insufficient: 'reason.insufficient',
+  agreement: 'reason.agreement',
+  'timeout-insufficient': 'reason.timeoutInsufficient',
+  abandoned: 'reason.abandoned',
+};
+
 export function reasonLabel(reason: string): string {
-  const labels: Record<string, string> = {
-    checkmate: 'Checkmate',
-    resignation: 'Resignation',
-    timeout: 'Flag',
-    disconnect: 'Disconnect',
-    skip: 'Next',
-    stalemate: 'Stalemate',
-    threefold: 'Threefold',
-    'fifty-move': '50-move rule',
-    insufficient: 'Insufficient material',
-    agreement: 'Draw agreed',
-    'timeout-insufficient': 'Flag · insufficient material',
-    abandoned: 'Both left',
-  };
-  return labels[reason] ?? reason;
+  const key = REASONS[reason];
+  return key ? t(key) : reason;
 }
 
 export async function downloadShareCard(input: {
@@ -114,8 +117,8 @@ function drawCard(
   ctx.font = '500 32px Outfit, sans-serif';
   ctx.fillText(reasonLabel(input.result.reason), 72, 252);
   ctx.font = '500 28px Outfit, sans-serif';
-  ctx.fillText(`White  ${input.whiteName}`, 72, 360);
-  ctx.fillText(`Black  ${input.blackName}`, 72, 408);
+  ctx.fillText(`${t('card.white')}  ${input.whiteName}`, 72, 360);
+  ctx.fillText(`${t('card.black')}  ${input.blackName}`, 72, 408);
   ctx.fillStyle = '#d6ff4a';
   ctx.font = '700 30px Outfit, sans-serif';
   ctx.fillText(input.host, 72, 540);

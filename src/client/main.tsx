@@ -9,6 +9,7 @@ import '@fontsource/outfit/400.css';
 import '@fontsource/outfit/500.css';
 import '@fontsource/outfit/700.css';
 import { App } from './App';
+import { I18nProvider, LanguagePicker } from './i18n';
 import './styles.css';
 
 const root = document.getElementById('root');
@@ -16,6 +17,9 @@ if (!root) throw new Error('Missing #root');
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    <I18nProvider>
+      <LanguagePicker />
+      <App />
+    </I18nProvider>
   </StrictMode>,
 );

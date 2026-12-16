@@ -365,20 +365,21 @@ export class Lobby {
     if (wantsSkill && !skill) {
       this.send(session.id, 'error', {
         code: 'bad_skill',
+        key: 'error.badSkill',
         message: 'Use a rating from 100 to 3500, inside the min and max you want.',
       });
       this.flush();
       return;
     }
     if (skill && !hasPlus('skill', session.plus)) {
-      this.send(session.id, 'error', { code: 'plus', message: 'Skill matching is part of YapChess+.' });
+      this.send(session.id, 'error', { code: 'plus', key: 'plus.skill', message: 'Skill matching is part of YapChess+.' });
       this.flush();
       return;
     }
     if (session.gameId) {
       const game = this.games.get(session.gameId);
       if (game && !game.result) {
-        this.send(session.id, 'error', { code: 'in_game', message: 'Finish or skip this game first.' });
+        this.send(session.id, 'error', { code: 'in_game', key: 'error.inGame', message: 'Finish or skip this game first.' });
         this.flush();
         return;
       }
@@ -420,7 +421,7 @@ export class Lobby {
     const session = this.sessions.get(playerId);
     if (!session) return;
     if (!hasPlus('rooms', session.plus)) {
-      this.send(session.id, 'error', { code: 'plus', message: 'Private rooms are part of YapChess+.' });
+      this.send(session.id, 'error', { code: 'plus', key: 'plus.rooms', message: 'Private rooms are part of YapChess+.' });
       this.flush();
       return;
     }
@@ -430,7 +431,7 @@ export class Lobby {
     if (session.gameId) {
       const game = this.games.get(session.gameId);
       if (game && !game.result) {
-        this.send(session.id, 'error', { code: 'in_game', message: 'Leave this game before inviting.' });
+        this.send(session.id, 'error', { code: 'in_game', key: 'error.leaveInvite', message: 'Leave this game before inviting.' });
         this.flush();
         return;
       }
@@ -466,13 +467,14 @@ export class Lobby {
     session.prefs = { ...session.prefs, voice };
     const invite = this.invites.get(code);
     if (!invite) {
-      this.send(session.id, 'error', { code: 'invite_missing', message: "That invite expired or doesn't exist." });
+      this.send(session.id, 'error', { code: 'invite_missing', key: 'error.inviteExpired', message: "That invite expired or doesn't exist." });
       this.flush();
       return;
     }
     if (invite.hostId === session.id) {
       this.send(session.id, 'error', {
         code: 'invite_self',
+        key: 'error.inviteSelf',
         message: "Share this link with a friend — you're already in the room.",
       });
       this.flush();
@@ -481,23 +483,24 @@ export class Lobby {
     const host = this.sessions.get(invite.hostId);
     if (!host) {
       this.invites.delete(code);
-      this.send(session.id, 'error', { code: 'invite_missing', message: 'That invite is gone.' });
+      this.send(session.id, 'error', { code: 'invite_missing', key: 'error.inviteGone', message: 'That invite is gone.' });
       this.flush();
       return;
     }
     if (!host.connected) {
-      this.send(session.id, 'error', { code: 'invite_away', message: 'The host stepped away. Ask them for a fresh link.' });
+      this.send(session.id, 'error', { code: 'invite_away', key: 'error.inviteAway', message: 'The host stepped away. Ask them for a fresh link.' });
       this.flush();
       return;
     }
     if (!hasPlus('rooms', session.plus) || !hasPlus('rooms', host.plus)) {
-      this.send(session.id, 'error', { code: 'plus', message: 'Private rooms are part of YapChess+.' });
+      this.send(session.id, 'error', { code: 'plus', key: 'plus.rooms', message: 'Private rooms are part of YapChess+.' });
       this.flush();
       return;
     }
     if (this.roomBusy(host) || this.inActiveGame(session)) {
       this.send(session.id, 'error', {
         code: 'invite_busy',
+        key: 'error.inviteBusy',
         message: "Someone's already in this room. Try again in a minute.",
       });
       this.flush();
@@ -574,6 +577,7 @@ export class Lobby {
     if (retry != null) {
       this.send(session.id, 'error', {
         code: 'slow_down',
+        key: 'error.slow',
         message: 'Easy — give it a second before the next stranger.',
         retryAfterMs: retry,
       });
@@ -599,7 +603,7 @@ export class Lobby {
     const game = this.gameOf(playerId);
     if (!game) return;
     const result = game.offerDraw(playerId, this.now());
-    if (!result.ok) this.send(playerId, 'error', { code: result.reason, message: "Can't offer a draw now." });
+    if (!result.ok) this.send(playerId, 'error', { code: result.reason, key: 'error.drawNow', message: "Can't offer a draw now." });
     else if (result.agreed) this.onGameEnded(game);
     else this.pushState(game);
     this.flush();
@@ -610,7 +614,7 @@ export class Lobby {
     if (!game) return;
     const accept = Boolean(asRecord(payload).accept);
     const result = game.respondDraw(playerId, accept, this.now());
-    if (!result.ok) this.send(playerId, 'error', { code: result.reason, message: 'No draw offer to answer.' });
+    if (!result.ok) this.send(playerId, 'error', { code: result.reason, key: 'error.noDraw', message: 'No draw offer to answer.' });
     else if (result.agreed) this.onGameEnded(game);
     else this.pushState(game);
     this.flush();
@@ -621,7 +625,7 @@ export class Lobby {
     const game = session?.gameId ? this.games.get(session.gameId) : undefined;
     if (!session || !game?.result || game.rematchStarted) return;
     if (game.whiteLeft || game.blackLeft || !game.bothConnected()) {
-      this.send(session.id, 'error', { code: 'opponent_left', message: 'They already left. Find a new stranger.' });
+      this.send(session.id, 'error', { code: 'opponent_left', key: 'error.left', message: 'They already left. Find a new stranger.' });
       this.flush();
       return;
     }
@@ -700,9 +704,17 @@ export class Lobby {
 
   setMuted(playerId: string, payload: unknown) {
     const session = this.sessions.get(playerId);
+    if (!session) return;
+    const body = asRecord(payload);
+    if (body.mode === 'listen' || body.mode === 'voice') session.prefs = { ...session.prefs, voice: body.mode };
+    const muted = body.muted === true;
     const game = this.gameOf(playerId);
-    if (!session || !game) return;
-    const muted = asRecord(payload).muted === true;
+    if (!game) {
+      this.flush();
+      return;
+    }
+    if (session.id === game.whiteId) game.whiteVoice = session.prefs.voice;
+    else if (session.id === game.blackId) game.blackVoice = session.prefs.voice;
     const opponent = game.opponentId(session.id);
     if (opponent) this.send(opponent, 'peer_voice', { muted, mode: session.prefs.voice });
     this.flush();
@@ -723,7 +735,7 @@ export class Lobby {
     const session = this.sessions.get(playerId);
     if (!session) return;
     if (!session.plus && session.clipsUsed >= FREE_CLIPS) {
-      this.send(session.id, 'error', { code: 'clips', message: 'Get YapChess+ for unlimited clips.' });
+      this.send(session.id, 'error', { code: 'clips', key: 'plus.clips', message: 'Get YapChess+ for unlimited clips.' });
       this.flush();
       return;
     }
@@ -810,7 +822,7 @@ export class Lobby {
     const game = this.gameOf(playerId);
     if (!game) return;
     if (!game.setFen(fen, this.now())) {
-      this.send(playerId, 'error', { code: 'bad_fen', message: 'Invalid FEN' });
+      this.send(playerId, 'error', { code: 'bad_fen', key: 'error.badFen', message: 'Invalid FEN' });
       this.flush();
       return;
     }

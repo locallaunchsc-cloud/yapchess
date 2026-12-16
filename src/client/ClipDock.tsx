@@ -1,3 +1,6 @@
+import type { MessageKey } from '../shared/i18n';
+import { useT } from './i18n';
+
 type ClipFile = { blob: Blob; mime: string; ext: string };
 
 type Props = {
@@ -6,7 +9,7 @@ type Props = {
   opponentOnly: boolean;
   /** `null` is unlimited. A number is how many free saves are left on this device. */
   freeLeft: number | null;
-  confirm: { message: string; file: ClipFile | null; actions: boolean } | null;
+  confirm: { message: MessageKey; file: ClipFile | null; actions: boolean } | null;
   onClip: () => void;
   onDismissIntro: () => void;
   onDownload: () => void;
@@ -15,41 +18,41 @@ type Props = {
 };
 
 export function ClipDock(props: Props) {
+  const tr = useT();
+  const label = props.freeLeft == null ? tr('clip.label') : props.freeLeft === 1 ? tr('clip.freeOne') : tr('clip.freeMany', { n: props.freeLeft });
+  const aria =
+    props.freeLeft == null ? tr('clip.aria') : props.freeLeft === 1 ? tr('clip.ariaOne') : tr('clip.ariaMany', { n: props.freeLeft });
   return (
     <>
       <div className="clip-dock" data-testid="clip-dock">
         {props.intro ? (
           <p className="clip-tip" id="clip-tip" data-testid="clip-tip">
-            Save the last 30 seconds
-            <button type="button" className="clip-tip-x" onClick={props.onDismissIntro} aria-label="Dismiss tip">
+            {tr('clip.tip')}
+            <button type="button" className="clip-tip-x" onClick={props.onDismissIntro} aria-label={tr('clip.dismiss')}>
               ×
             </button>
           </p>
         ) : null}
         {props.clipsOn || props.opponentOnly ? (
           <p className="clips-flag" data-testid="clips-on">
-            Clips on
-            <span>
-              {props.opponentOnly && !props.clipsOn
-                ? 'Their clip can include your voice.'
-                : 'The last 30 seconds include the board and both voices.'}
-            </span>
+            {tr('clip.on')}
+            <span>{props.opponentOnly && !props.clipsOn ? tr('clip.theirs') : tr('clip.both')}</span>
           </p>
         ) : null}
         {props.confirm ? (
           <div className="clip-confirm" data-testid="clip-confirm" role="status">
-            <p>{props.confirm.message}</p>
+            <p>{tr(props.confirm.message)}</p>
             {props.confirm.actions ? (
               <div className="clip-confirm-actions">
                 <button type="button" data-testid="clip-download" onClick={props.onDownload}>
-                  Download
+                  {tr('clip.download')}
                 </button>
                 <button type="button" data-testid="clip-share" onClick={props.onShare}>
-                  Share
+                  {tr('clip.share')}
                 </button>
               </div>
             ) : null}
-            <button type="button" className="clip-tip-x" data-testid="clip-confirm-close" onClick={props.onCloseConfirm} aria-label="Close">
+            <button type="button" className="clip-tip-x" data-testid="clip-confirm-close" onClick={props.onCloseConfirm} aria-label={tr('clip.close')}>
               ×
             </button>
           </div>
@@ -59,8 +62,8 @@ export function ClipDock(props: Props) {
           className={props.intro ? 'clip-it fresh' : props.freeLeft == null ? 'clip-it' : 'clip-it metered'}
           data-testid="clip-it"
           data-free-left={props.freeLeft == null ? 'unlimited' : String(props.freeLeft)}
-          title="Save the last 30 seconds"
-          aria-label={props.freeLeft == null ? 'Clip it, save the last 30 seconds' : `Clip it, ${props.freeLeft} free left`}
+          title={tr('clip.title')}
+          aria-label={aria}
           aria-describedby={props.intro ? 'clip-tip' : undefined}
           onClick={props.onClip}
         >
@@ -72,7 +75,7 @@ export function ClipDock(props: Props) {
               <path d="M8.6 8.8 20 19.2M8.6 15.2 20 4.8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
             </svg>
           </span>
-          <span data-testid="clip-label">{props.freeLeft == null ? 'Clip it' : `Clip it · ${props.freeLeft} free left`}</span>
+          <span data-testid="clip-label">{label}</span>
           {props.freeLeft == null ? <span className="clip-secs">30s</span> : null}
         </button>
       </div>

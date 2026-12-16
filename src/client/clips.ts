@@ -1,3 +1,4 @@
+import { t } from '../shared/i18n';
 import { clampClipUsed } from '../shared/clips';
 import { BOARD_THEMES, type BoardThemeId } from './board-theme';
 import { readBoard } from './chess-ui';
@@ -19,13 +20,15 @@ export function pickClipMime(supported: (mime: string) => boolean): { mime: stri
   return null;
 }
 
-export function clipsCapability(): { ok: true; mime: string; ext: 'mp4' | 'webm' } | { ok: false; reason: string } {
+export function clipsCapability():
+  | { ok: true; mime: string; ext: 'mp4' | 'webm' }
+  | { ok: false; reason: 'clip.noBoard' | 'clip.noVideo' | 'clip.noEncode' } {
   if (typeof HTMLCanvasElement === 'undefined' || typeof HTMLCanvasElement.prototype.captureStream !== 'function') {
-    return { ok: false, reason: 'This browser can’t record the board.' };
+    return { ok: false, reason: 'clip.noBoard' };
   }
-  if (typeof MediaRecorder === 'undefined') return { ok: false, reason: 'This browser can’t save a video.' };
+  if (typeof MediaRecorder === 'undefined') return { ok: false, reason: 'clip.noVideo' };
   const picked = pickClipMime((mime) => MediaRecorder.isTypeSupported(mime));
-  if (!picked) return { ok: false, reason: 'This browser can’t encode a clip.' };
+  if (!picked) return { ok: false, reason: 'clip.noEncode' };
   return { ok: true, ...picked };
 }
 
@@ -156,7 +159,7 @@ export async function shareClip(blob: Blob, mime: string, ext: string): Promise<
   const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
   try {
     if (nav.share && nav.canShare?.({ files: [file] })) {
-      await nav.share({ files: [file], title: 'YapChess clip' });
+      await nav.share({ files: [file], title: t('clip.shareTitle') });
       return 'shared';
     }
   } catch (error) {
@@ -164,7 +167,7 @@ export async function shareClip(blob: Blob, mime: string, ext: string): Promise<
   }
   try {
     if (nav.share) {
-      await nav.share({ title: 'YapChess', text: 'A clip from YapChess', url: location.href });
+      await nav.share({ title: 'YapChess', text: t('clip.shareText'), url: location.href });
       return 'shared';
     }
   } catch (error) {

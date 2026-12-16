@@ -3,6 +3,8 @@ import path from 'node:path';
 import express from 'express';
 import { createServer as createHttp, type Server as HttpServer } from 'node:http';
 import { Server } from 'socket.io';
+import { fillIndexHtml } from '../shared/html-locale';
+import { LANG_STORAGE_KEY, localeFromHints, readCookie } from '../shared/i18n';
 import { isTimeControl } from '../shared/time';
 import type { MoveAck, TimeControlId, VoiceMode } from '../shared/types';
 import { loadConfig, turnConfigured, turnMode, type AppConfig } from './config';
@@ -250,7 +252,13 @@ function mountClient(app: express.Express, config: AppConfig, log: Logger) {
       next();
       return;
     }
-    const html = fs.readFileSync(indexPath, 'utf8').replaceAll('__PUBLIC_URL__', config.publicUrl);
+    const query = typeof req.query.lang === 'string' ? req.query.lang : null;
+    const locale = localeFromHints({
+      query,
+      cookie: readCookie(req.headers.cookie, LANG_STORAGE_KEY),
+      accept: req.get('accept-language'),
+    });
+    const html = fillIndexHtml(fs.readFileSync(indexPath, 'utf8'), locale, config.publicUrl);
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -310,21 +318,21 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, config: AppConfig, b
           }
         } catch (error) {
           log.error('hello_failed', { error: errorText(error) });
-          socket.emit('error', { code: 'internal', message: 'Could not start a session.' });
+          socket.emit('error', { code: 'internal', key: 'error.session', message: 'Could not start a session.' });
         }
       })();
     });
 
     const guard = (fn: () => void) => {
       if (!playerId) {
-        socket.emit('error', { code: 'no_session', message: 'Still connecting…' });
+        socket.emit('error', { code: 'no_session', key: 'error.noSession', message: 'Still connecting…' });
         return;
       }
       try {
         fn();
       } catch (error) {
         log.error('socket_handler', { error: errorText(error), playerId });
-        socket.emit('error', { code: 'internal', message: 'Something went wrong.' });
+        socket.emit('error', { code: 'internal', key: 'error.internal', message: 'Something went wrong.' });
       }
     };
 
@@ -332,7 +340,7 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, config: AppConfig, b
       guard(() => {
         const body = asRecord(payload);
         if (!isTimeControl(body.timeControl)) {
-          socket.emit('error', { code: 'bad_time', message: 'Pick 1, 3, 5, or 10 minutes.' });
+          socket.emit('error', { code: 'bad_time', key: 'error.badTime', message: 'Pick 1, 3, 5, or 10 minutes.' });
           return;
         }
         const voice: VoiceMode = body.voice === 'listen' ? 'listen' : 'voice';

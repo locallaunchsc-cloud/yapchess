@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { fillIndexHtml } from './src/shared/html-locale';
 
 const server = 'http://127.0.0.1:8787';
 
@@ -10,7 +11,7 @@ export default defineConfig({
       name: 'public-url-dev',
       transformIndexHtml(html, ctx) {
         if (!ctx.server) return html;
-        return html.replaceAll('__PUBLIC_URL__', '');
+        return fillIndexHtml(html, 'en', '');
       },
     },
   ],

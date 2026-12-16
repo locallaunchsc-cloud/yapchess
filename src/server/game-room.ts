@@ -39,6 +39,8 @@ export class GameRoom {
   endNotified = false;
   /** Successful client move ids. A retry returns the same ply and is not applied again. */
   private readonly appliedMoves = new Map<string, { san: string; flags: string; color: Color; ply: number; fen: string }>();
+  /** Keeps a replaced test position ahead of the ply the clients already have. */
+  private plyBase = 0;
   roomCode: string | null = null;
   whiteClips = false;
   blackClips = false;
@@ -256,7 +258,7 @@ export class GameRoom {
     this.drawOffer = null;
     this.evaluateEnd();
     if (this.result) this.clockRunning = false;
-    const ply = this.chess.history().length;
+    const ply = this.plyCount();
     const fen = this.chess.fen();
     if (moveId) this.appliedMoves.set(moveId, { san: played.san, flags: played.flags, color, ply, fen });
     return { ok: true, san: played.san, flags: played.flags, color, ply, fen, duplicate: false };
@@ -314,11 +316,13 @@ export class GameRoom {
   }
 
   setFen(fen: string, now: number): boolean {
+    const nextBase = this.plyCount() + 1;
     try {
       this.chess.load(fen, { preserveHeaders: true });
     } catch {
       return false;
     }
+    this.plyBase = nextBase;
     this.lastMove = null;
     this.appliedMoves.clear();
     this.result = null;
@@ -329,6 +333,10 @@ export class GameRoom {
     this.evaluateEnd();
     this.clockRunning = this.result ? false : this.bothConnected();
     return true;
+  }
+
+  private plyCount(): number {
+    return this.plyBase + this.chess.history().length;
   }
 
   view(playerId: string, now: number): GameView {
@@ -353,7 +361,7 @@ export class GameRoom {
       mode: this.mode,
       timeControl: this.timeControl,
       fen: this.chess.fen(),
-      ply: this.chess.history().length,
+      ply: this.plyCount(),
       turn: this.chess.turn(),
       yourColor,
       whiteName: this.whiteName,

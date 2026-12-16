@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import type { Badge } from '../shared/flair';
 import { randomNickname } from '../shared/names';
-import { FREE_CLIPS, LAST_FREE_CLIP } from '../shared/clips';
+import { FREE_CLIPS } from '../shared/clips';
+import { hasMessageKey, t, type MessageKey } from '../shared/i18n';
 import { PLUS_PRICE_LABEL, type PlusStatus } from '../shared/plus';
 import { parseSkill, type SkillSeek } from '../shared/skill';
 import { soundFor } from '../shared/sounds';
@@ -16,8 +17,11 @@ import { loadBoardTheme, saveBoardTheme, type BoardThemeId } from './board-theme
 import { loadPieceSet, savePieceSet, type PieceSetId } from './pieces';
 import { isPromotion, playMove, type Promotion } from './chess-ui';
 import { GameScreen } from './GameScreen';
+import { useT } from './i18n';
+import { MicUiProvider } from './MicBanner';
 import { PlusOffer } from './PlusOffer';
-import { AgeGate, Explainer, MicPrompt } from './gates';
+import { AgeGate, Explainer } from './gates';
+import { bannerKind, micIsLive, opponentMicOff, voiceForMatch, type MicKind } from './mic';
 import './global';
 import { InviteScreen, Lobby, QueueScreen } from './Lobby';
 import { loadClipUsed, saveClipUsed } from './clips';
@@ -47,7 +51,7 @@ import {
 } from './storage';
 import { VoiceSession, type SignalMessage, type VoicePhase } from './voice';
 
-type Phase = 'boot' | 'lobby' | 'mic' | 'queue' | 'invite' | 'game';
+type Phase = 'boot' | 'lobby' | 'queue' | 'invite' | 'game';
 type Action = { type: 'queue' } | { type: 'invite' } | { type: 'join'; code: string };
 type Premove = { from: string; to: string; promotion?: string };
 type Optimistic = { fen: string; from: string; to: string };
@@ -65,6 +69,7 @@ const EMPTY_PLUS: PlusStatus = {
 };
 
 export function App() {
+  const tr = useT();
   useState(() => {
     captureCreatorRef();
     return 0;
@@ -91,7 +96,6 @@ export function App() {
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [waitKind, setWaitKind] = useState<'queue' | 'join'>('queue');
   const [flexMs, setFlexMs] = useState(8_000);
-  const [micError, setMicError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [graceUntil, setGraceUntil] = useState<number | null>(null);
   const [linkDown, setLinkDown] = useState(false);
@@ -106,7 +110,8 @@ export function App() {
   const [copied, setCopied] = useState(false);
   const [sessionReady, setSessionReady] = useState(false);
   const [plus, setPlus] = useState<PlusStatus>(EMPTY_PLUS);
-  const [upgrade, setUpgrade] = useState<string | null>(null);
+  const [upgrade, setUpgrade] = useState<MessageKey | null>(null);
+  const [micBlock, setMicBlock] = useState<MicKind | null>(null);
   const [freeClipsLeft, setFreeClipsLeft] = useState<number | null>(() => Math.max(0, FREE_CLIPS - loadClipUsed(anonId())));
 
   const socketRef = useRef<Socket | null>(null);
@@ -120,7 +125,6 @@ export function App() {
   const requestSyncRef = useRef<() => void>(() => {});
   const emitMoveRef = useRef<(payload: MoveRequest, tries?: number) => void>(() => {});
   const releasePremoveRef = useRef<(game: GameView) => void>(() => {});
-  const pendingRef = useRef<Action | null>(null);
   const prefsRef = useRef({ timeControl: initialPrefs.timeControl, voice: initialPrefs.voice });
   const skillRef = useRef(skill);
   const plusRef = useRef(plus);
@@ -143,7 +147,7 @@ export function App() {
     setSoundEnabled(loadSound());
     const params = new URLSearchParams(window.location.search);
     if (params.get('plus') === 'closed') {
-      setToast('Checkout closed. The free board is still here.');
+      setToast(t('toast.checkoutClosed'));
       params.delete('plus');
       const next = params.toString();
       window.history.replaceState({}, '', `${window.location.pathname}${next ? `?${next}` : ''}`);
@@ -230,7 +234,7 @@ export function App() {
     setPremove(null);
     const played = playMove(next.fen, pending.from, pending.to, pending.promotion);
     if (!played) {
-      setToast('Premove cancelled.');
+      setToast(t('toast.premoveCancel'));
       return;
     }
     overrideRef.current = played.fen;
@@ -284,7 +288,7 @@ export function App() {
         pendingMoveRef.current = null;
         overrideRef.current = null;
         setOptimistic(null);
-        setToast(moveReason(ack.reason));
+        setToast(t(moveReason(ack.reason)));
         return;
       }
       pendingMoveRef.current = null;
@@ -297,37 +301,30 @@ export function App() {
   function sendAction(action: Action) {
     const socket = socketRef.current;
     if (!socket?.connected) {
-      setToast('Still connecting…');
+      setToast(t('toast.connecting'));
       return;
     }
     const prefs = prefsRef.current;
+    const voice = voiceForMatch(prefs.voice, micIsLive(localStreamRef.current, mutedRef.current));
     if (action.type === 'queue') {
       setWaitKind('queue');
       const seek = plusRef.current.entitled && skillRef.current.enabled ? parseSkill(skillRef.current) : null;
       socket.emit('queue', {
         timeControl: prefs.timeControl,
-        voice: prefs.voice,
+        voice,
         ...(seek ? { skill: seek } : {}),
       });
     } else if (action.type === 'invite') {
-      socket.emit('invite_create', { timeControl: prefs.timeControl, voice: prefs.voice });
+      socket.emit('invite_create', { timeControl: prefs.timeControl, voice });
     } else {
       setWaitKind('join');
       setPhase('queue');
-      socket.emit('invite_join', { code: action.code, voice: prefs.voice });
+      socket.emit('invite_join', { code: action.code, voice });
     }
-    pendingRef.current = null;
   }
 
   function begin(action: Action) {
-    pendingRef.current = action;
-    if (prefsRef.current.voice === 'listen' || localStreamRef.current) {
-      sendAction(action);
-      return;
-    }
-    const mic = micAvailable();
-    setMicError(mic.ok ? null : (mic.reason ?? 'Mic unavailable'));
-    setPhase('mic');
+    sendAction(action);
   }
   beginRef.current = begin;
 
@@ -366,7 +363,7 @@ export function App() {
       hello();
     });
     socket.on('disconnect', () => setLinkDown(true));
-    socket.on('connect_error', () => setToast('Can’t reach the server. Retrying…'));
+    socket.on('connect_error', () => setToast(t('toast.unreachable')));
 
     socket.on('session', (info: SessionInfo) => {
       sessionRef.current = info;
@@ -381,7 +378,7 @@ export function App() {
       if (info.testHooks) {
         window.__yap = { setFen: (fen: string) => socket.emit('test_set_fen', { fen }) };
       }
-      if (info.expired) setToast('That session ended. Fresh start.');
+      if (info.expired) setToast(t('toast.sessionEnded'));
       if (gameRef.current && !gameRef.current.result) requestSyncRef.current();
       if (!info.resumed) setPhase((current) => (current === 'boot' ? 'lobby' : current));
       else window.setTimeout(() => setPhase((current) => (current === 'boot' ? 'lobby' : current)), 600);
@@ -454,7 +451,7 @@ export function App() {
       setOptimistic(null);
       premoveRef.current = null;
       setPremove(null);
-      setToast(moveReason(payload.reason));
+      setToast(t(moveReason(payload.reason)));
     });
     socket.on('clock', (payload: { whiteMs: number; blackMs: number; serverNow: number; clockRunning: boolean; turn: 'w' | 'b'; ply?: number; fen?: string }) => {
       const current = gameRef.current;
@@ -491,11 +488,11 @@ export function App() {
     socket.on('opponent_disconnected', (payload: { graceMs?: number }) => {
       const grace = typeof payload.graceMs === 'number' ? payload.graceMs : 25_000;
       setGraceUntil(Date.now() + grace);
-      setToast('They blipped. Holding the board.');
+      setToast(t('toast.blip'));
     });
     socket.on('opponent_reconnected', () => {
       setGraceUntil(null);
-      setToast('They’re back.');
+      setToast(t('toast.back'));
     });
     socket.on('voice_restart', (payload?: { iceServers?: IceServer[] }) => {
       const current = gameRef.current;
@@ -524,9 +521,9 @@ export function App() {
       setNickname(payload.nickname);
       patchNickname(payload.nickname);
     });
-    socket.on('report_ack', () => setToast('Reported. You won’t be matched with them again this session.'));
-    socket.on('blocked', () => setToast('Blocked for this session.'));
-    socket.on('replaced', () => setToast('This table is open in another tab.'));
+    socket.on('report_ack', () => setToast(t('toast.reported')));
+    socket.on('blocked', () => setToast(t('toast.blocked')));
+    socket.on('replaced', () => setToast(t('toast.replaced')));
     socket.on('clips_left', (payload: { freeClipsLeft?: number | null }) => {
       if (typeof payload?.freeClipsLeft === 'number') applyFreeClips(false, payload.freeClipsLeft);
       else if (payload?.freeClipsLeft === null) applyFreeClips(true, null);
@@ -543,21 +540,22 @@ export function App() {
         })
         .catch(() => undefined);
     });
-    socket.on('error', (payload: { code?: string; message?: string }) => {
+    socket.on('error', (payload: { code?: string; key?: string; message?: string }) => {
+      const known = payload?.key && hasMessageKey(payload.key) ? payload.key : null;
       if (payload?.code === 'clips') {
         setFreeClipsLeft(0);
         saveClipUsed(anonId(), FREE_CLIPS);
-        setUpgrade(payload.message || 'Get YapChess+ for unlimited clips.');
+        setUpgrade(known ?? 'plus.clips');
         return;
       }
       if (payload?.code === 'plus') {
-        setUpgrade(payload.message || 'That is part of YapChess+.');
+        setUpgrade(known ?? 'plus.generic');
         setPhase('lobby');
         return;
       }
-      setToast(payload?.message || 'Something went wrong.');
+      setToast(known ? t(known) : payload?.message || t('toast.generic'));
       const back = payload?.code === 'invite_missing' || payload?.code === 'invite_self' || payload?.code === 'invite_busy' || payload?.code === 'bad_time';
-      if (back) setPhase((current) => (current === 'queue' || current === 'invite' || current === 'mic' ? 'lobby' : current));
+      if (back) setPhase((current) => (current === 'queue' || current === 'invite' ? 'lobby' : current));
     });
 
     return () => {
@@ -596,34 +594,76 @@ export function App() {
     };
   }, []);
 
-  async function enableMic() {
-    setMicError(null);
-    const mic = micAvailable();
-    if (!mic.ok) {
-      setMicError(mic.reason ?? 'Mic unavailable');
+  useEffect(() => {
+    const available = micAvailable();
+    if (!available.ok) {
+      setMicBlock(available.reason === 'mic.https' ? 'insecure' : 'missing');
+      return;
+    }
+    let stop = false;
+    void navigator.permissions
+      ?.query({ name: 'microphone' as PermissionName })
+      .then((status) => {
+        if (stop) return;
+        if (status.state === 'denied') setMicBlock('denied');
+        status.onchange = () => {
+          setMicBlock((current) => {
+            if (status.state === 'denied') return 'denied';
+            return current === 'denied' ? null : current;
+          });
+        };
+      })
+      .catch(() => undefined);
+    return () => {
+      stop = true;
+    };
+  }, []);
+
+  async function turnOnMic() {
+    const stream = localStreamRef.current;
+    const usable = stream?.getAudioTracks().some((track) => track.readyState === 'live') ?? false;
+    if (usable && stream) {
+      for (const track of stream.getAudioTracks()) track.enabled = true;
+      mutedRef.current = false;
+      setMuted(false);
+      prefsRef.current = { ...prefsRef.current, voice: 'voice' };
+      setVoiceMode('voice');
+      savePrefs({ ...prefsRef.current });
+      voiceRef.current?.setMuted(false);
+      voiceRef.current?.attachLocalStream(stream);
+      socketRef.current?.emit('voice_state', { muted: false, mode: 'voice' });
+      setGame((current) => (current ? { ...current, yourVoice: 'voice' } : current));
+      setMicBlock(null);
+      return;
+    }
+    const available = micAvailable();
+    if (!available.ok) {
+      setMicBlock(available.reason === 'mic.https' ? 'insecure' : 'missing');
       return;
     }
     try {
       await unlockAudio();
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const next = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: false,
       });
-      localStreamRef.current = stream;
-      setLocalStream(stream);
-      const action = pendingRef.current;
-      if (action) sendAction(action);
+      localStreamRef.current = next;
+      setLocalStream(next);
+      mutedRef.current = false;
+      setMuted(false);
+      prefsRef.current = { ...prefsRef.current, voice: 'voice' };
+      setVoiceMode('voice');
+      savePrefs({ ...prefsRef.current });
+      setMicBlock(null);
+      voiceRef.current?.attachLocalStream(next);
+      socketRef.current?.emit('voice_state', { muted: false, mode: 'voice' });
+      setGame((current) => (current ? { ...current, yourVoice: 'voice' } : current));
     } catch (error) {
-      setMicError(friendlyMicError(error));
+      const key = friendlyMicError(error);
+      if (key === 'mic.blocked') setMicBlock('denied');
+      else if (key === 'mic.missing') setMicBlock('missing');
+      else setToast(t(key));
     }
-  }
-
-  function playSilent() {
-    prefsRef.current.voice = 'listen';
-    setVoiceMode('listen');
-    savePrefs({ ...prefsRef.current });
-    const action = pendingRef.current ?? { type: 'queue' as const };
-    sendAction(action);
   }
 
   function requestMove(from: string, to: string) {
@@ -648,7 +688,7 @@ export function App() {
     }
     const played = playMove(current.fen, from, to, promotion);
     if (!played) {
-      setToast('That move is not legal.');
+      setToast(t('move.illegal'));
       return;
     }
     overrideRef.current = played.fen;
@@ -667,7 +707,7 @@ export function App() {
     if (!game) return;
     const ok = await copyText(game.pgn);
     setCopied(ok);
-    setToast(ok ? 'PGN copied.' : 'Could not copy the PGN.');
+    setToast(ok ? t('toast.pgnCopied') : t('toast.pgnFail'));
     window.setTimeout(() => setCopied(false), 1500);
   }
 
@@ -682,11 +722,14 @@ export function App() {
     });
   }
 
+  const micKind = bannerKind({ stream: localStream, muted, voice: voiceMode, block: micBlock });
+  const oppMicOff = phase === 'game' && game ? opponentMicOff(game.opponentVoice, opponentMuted) : false;
   const displayFen = optimistic?.fen ?? game?.fen ?? '';
   const displayTurn = optimistic && game ? opposite(game.turn) : (game?.turn ?? 'w');
   const lastMove = optimistic ? { from: optimistic.from, to: optimistic.to } : (game?.lastMove ?? null);
 
   return (
+    <MicUiProvider kind={micKind} opponentOff={oppMicOff} turnOn={() => void turnOnMic()}>
     <div className="app" onPointerDown={() => void unlockAudio()}>
       {showAge ? (
         <AgeGate
@@ -732,7 +775,7 @@ export function App() {
           }}
           onBadge={(next) => {
             if (!plus.entitled) {
-              setUpgrade('Flair is part of YapChess+.');
+              setUpgrade('plus.flair');
               return;
             }
             badgeRef.current = next;
@@ -754,7 +797,7 @@ export function App() {
           skill={skill}
           onSkill={(next) => {
             if (next.enabled && !plus.entitled) {
-              setUpgrade('Skill matching is part of YapChess+.');
+              setUpgrade('plus.skill');
               return;
             }
             skillRef.current = next;
@@ -763,34 +806,31 @@ export function App() {
           }}
           onFind={() => {
             if (plus.entitled && skillRef.current.enabled && !parseSkill(skillRef.current)) {
-              setToast('Use a rating from 100 to 3500, and keep it inside min and max.');
+              setToast(t('toast.badSkill'));
               return;
             }
             begin({ type: 'queue' });
           }}
           onInvite={() => {
             if (!plus.entitled) {
-              setUpgrade('Private rooms are part of YapChess+.');
+              setUpgrade('plus.rooms');
               return;
             }
             begin({ type: 'invite' });
           }}
           entitled={plus.entitled}
-          onPlus={() => setUpgrade('YapChess+')}
+          onPlus={() => setUpgrade('plus.openTitle')}
         />
       ) : null}
-      {phase === 'mic' ? <MicPrompt error={micError} onEnable={() => void enableMic()} onSilent={playSilent} /> : null}
       {phase === 'queue' ? (
         <QueueScreen
-          label={
-            waitKind === 'join' ? 'Joining your friend…' : skillWait ? 'Looking in your range…' : 'Finding a stranger…'
-          }
+          label={waitKind === 'join' ? tr('queue.joining') : skillWait ? tr('queue.range') : tr('queue.finding')}
           detail={
             waitKind === 'join'
-              ? 'Private room, same voice game.'
+              ? tr('queue.roomDetail')
               : skillWait
-                ? `Waiting for an opted-in player rated ${skillWait.min}–${skillWait.max}. Nobody in range yet is normal — you can play anyone instead.`
-                : `${timeControlBlurb(timeControl)} first. After ${Math.round(flexMs / 1000)}s we’ll take any clock, and the shorter one plays.`
+                ? tr('queue.rangeDetail', { min: skillWait.min, max: skillWait.max })
+                : tr('queue.anyClock', { clock: timeControlBlurb(timeControl), seconds: Math.round(flexMs / 1000) })
           }
           onRandom={
             skillWait
@@ -802,7 +842,7 @@ export function App() {
                   setSkillWait(null);
                   socketRef.current?.emit('queue', {
                     timeControl: prefsRef.current.timeControl,
-                    voice: prefsRef.current.voice,
+                    voice: voiceForMatch(prefsRef.current.voice, micIsLive(localStreamRef.current, mutedRef.current)),
                   });
                 }
               : undefined
@@ -816,7 +856,7 @@ export function App() {
           onCopy={() => {
             if (!inviteCode) return;
             void copyText(`${window.location.origin}/?play=${inviteCode}`).then((ok) =>
-              setToast(ok ? 'Invite link copied.' : 'Could not copy the link.'),
+              setToast(ok ? t('invite.copied') : t('invite.copyFail')),
             );
           }}
           onCancel={() => socketRef.current?.emit('invite_cancel')}
@@ -900,7 +940,7 @@ export function App() {
             const used = saveClipUsed(id, loadClipUsed(id) + 1);
             const left = Math.max(0, FREE_CLIPS - used);
             setFreeClipsLeft(left);
-            if (left === 0) setToast(LAST_FREE_CLIP);
+            if (left === 0) setToast(t('toast.lastClip'));
             const socket = socketRef.current;
             if (!socket) return;
             socket.timeout(2000).emit('clip_used', {}, (err: unknown, body?: { freeClipsLeft?: number | null }) => {
@@ -920,16 +960,18 @@ export function App() {
         </div>
       ) : null}
     </div>
+    </MicUiProvider>
   );
 }
 
 function Splash() {
+  const tr = useT();
   return (
     <main className="center-screen">
       <h1>
         Yap<span>Chess</span>
       </h1>
-      <p>Connecting…</p>
+      <p>{tr('splash.connecting')}</p>
     </main>
   );
 }
@@ -938,22 +980,22 @@ function opposite(color: 'w' | 'b'): 'w' | 'b' {
   return color === 'w' ? 'b' : 'w';
 }
 
-function voiceLabel(phase: VoicePhase, game: GameView): string {
-  if (phase === 'failed') return 'Failed';
-  if (phase === 'live' && game.yourVoice === 'listen') return 'Listen only';
-  if (phase === 'live') return 'Live';
-  if (game.yourVoice === 'listen') return 'Listen only';
-  return 'Connecting';
+function voiceLabel(phase: VoicePhase, game: GameView): MessageKey {
+  if (phase === 'failed') return 'voice.failed';
+  if (phase === 'live' && game.yourVoice === 'listen') return 'voice.listen';
+  if (phase === 'live') return 'voice.live';
+  if (game.yourVoice === 'listen') return 'voice.listen';
+  return 'voice.connecting';
 }
 
-function moveReason(reason: string | undefined): string {
-  if (reason === 'illegal') return 'That move is not legal.';
-  if (reason === 'out_of_turn') return 'Not your turn.';
-  if (reason === 'promotion_required') return 'Choose a piece.';
-  if (reason === 'opponent_disconnected') return 'They are reconnecting. Hold the move.';
-  if (reason === 'timeout') return 'The clock already ran out.';
-  if (reason === 'finished') return 'That game is over.';
-  return 'Move rejected.';
+function moveReason(reason: string | undefined): MessageKey {
+  if (reason === 'illegal') return 'move.illegal';
+  if (reason === 'out_of_turn') return 'move.turn';
+  if (reason === 'promotion_required') return 'move.promo';
+  if (reason === 'opponent_disconnected') return 'move.hold';
+  if (reason === 'timeout') return 'move.flag';
+  if (reason === 'finished') return 'move.over';
+  return 'move.rejected';
 }
 
 async function tapHear(audio: HTMLAudioElement | null, setNeedsTap: (value: boolean) => void) {

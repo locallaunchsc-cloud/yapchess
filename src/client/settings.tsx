@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import type { MessageKey } from '../shared/i18n';
 import { BOARD_THEMES, type BoardThemeId } from './board-theme';
+import { useT } from './i18n';
 import { PIECE_SETS, type PieceSetId } from './pieces';
 
 type Props = {
@@ -14,6 +16,7 @@ type Props = {
 };
 
 export function Settings({ theme, pieceSet, soundOn, onTheme, onPieceSet, onSound, entitled, onLocked }: Props) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -44,12 +47,12 @@ export function Settings({ theme, pieceSet, soundOn, onTheme, onPieceSet, onSoun
         onClick={() => setOpen((value) => !value)}
       >
         <Gear />
-        Settings
+        {tr('settings.label')}
       </button>
       {open ? (
-        <div className="settings" id="board-settings" data-testid="settings-panel" role="dialog" aria-label="Settings">
-          <p className="settings-label">Board</p>
-          <div className="theme-grid" role="group" aria-label="Board theme">
+        <div className="settings" id="board-settings" data-testid="settings-panel" role="dialog" aria-label={tr('settings.label')}>
+          <p className="settings-label">{tr('settings.board')}</p>
+          <div className="theme-grid" role="group" aria-label={tr('settings.theme')}>
             {BOARD_THEMES.map((entry) => (
               <button
                 key={entry.id}
@@ -65,12 +68,12 @@ export function Settings({ theme, pieceSet, soundOn, onTheme, onPieceSet, onSoun
                   <i style={{ background: entry.dark }} />
                   <i style={{ background: entry.light }} />
                 </span>
-                {entry.name}
+                {tr(`theme.${entry.id}` as MessageKey)}
               </button>
             ))}
           </div>
-          <p className="settings-label">Pieces</p>
-          <div className="theme-grid" role="group" aria-label="Piece set">
+          <p className="settings-label">{tr('settings.pieces')}</p>
+          <div className="theme-grid" role="group" aria-label={tr('settings.pieceSet')}>
             {PIECE_SETS.map((entry) => (
               <button
                 key={entry.id}
@@ -86,12 +89,12 @@ export function Settings({ theme, pieceSet, soundOn, onTheme, onPieceSet, onSoun
                   onPieceSet(entry.id);
                 }}
               >
-                {entry.name}
+                {tr(`pieces.${entry.id}` as MessageKey)}
               </button>
             ))}
           </div>
           <button type="button" className="texty sound-toggle" data-testid="btn-sound" aria-pressed={soundOn} onClick={onSound}>
-            Sounds {soundOn ? 'on' : 'off'}
+            {tr(soundOn ? 'settings.soundsOn' : 'settings.soundsOff')}
           </button>
         </div>
       ) : null}

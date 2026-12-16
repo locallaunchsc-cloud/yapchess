@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { BRAND } from '../shared/brand';
+import { hasMessageKey, t, type MessageKey } from '../shared/i18n';
 import { formatClock } from '../shared/clock-format';
 import { hasPlus } from '../shared/plus';
 import { timeControlBlurb } from '../shared/time';
@@ -8,6 +9,8 @@ import type { BoardThemeId } from './board-theme';
 import type { PieceSetId } from './pieces';
 import { Board } from './Board';
 import { ClipDock } from './ClipDock';
+import { useT } from './i18n';
+import { MicBannerSlot, OpponentMicSlot } from './MicBanner';
 import { clipIntroFresh, downloadClip, markClipIntroSeen, shareClip } from './clips';
 import { MiniBoard } from './MiniBoard';
 import { Piece } from './pieces';
@@ -70,10 +73,11 @@ type Props = {
   freeClipsLeft: number | null;
   onFreeClip: () => void;
   entitled: boolean;
-  onPlus: (reason: string) => void;
+  onPlus: (reason: MessageKey) => void;
 };
 
 export function GameScreen(props: Props) {
+  const tr = useT();
   const { game } = props;
   const youWhite = game.yourColor === 'w';
   const you = {
@@ -96,7 +100,7 @@ export function GameScreen(props: Props) {
   const freeLeft = entitled ? null : props.freeClipsLeft;
   const [clipsOn, setClipsOn] = useState(game.yourClips);
   const [intro, setIntro] = useState(clipIntroFresh);
-  const [confirm, setConfirm] = useState<{ message: string; file: { blob: Blob; mime: string; ext: string } | null; actions: boolean; count: boolean } | null>(null);
+  const [confirm, setConfirm] = useState<{ message: MessageKey; file: { blob: Blob; mime: string; ext: string } | null; actions: boolean; count: boolean } | null>(null);
   const confirmNeedsCount = useRef(false);
   useEffect(() => {
     setClipsOn(game.yourClips);
@@ -135,7 +139,7 @@ export function GameScreen(props: Props) {
   async function onClipIt() {
     dismissIntro();
     if (!entitled && (freeLeft ?? 0) <= 0) {
-      props.onPlus('Get YapChess+ for unlimited clips.');
+      props.onPlus('plus.clips');
       return;
     }
     if (!clips.capability.ok) {
@@ -149,16 +153,16 @@ export function GameScreen(props: Props) {
       props.onFeature('clips');
     }
     if (!entitled) confirmNeedsCount.current = true;
-    setConfirm({ message: 'Saving the last 30 seconds…', file: null, actions: true, count: !entitled });
+    setConfirm({ message: 'clip.saving', file: null, actions: true, count: !entitled });
     if (justArmed) await new Promise((resolve) => window.setTimeout(resolve, 900));
     const file = await clips.capture();
     if (file) {
-      setConfirm({ message: 'Clip ready — the last 30 seconds.', file, actions: true, count: false });
+      setConfirm({ message: 'clip.ready', file, actions: true, count: false });
       spendFreeClip(file);
       return;
     }
     setConfirm({
-      message: 'Clip is on. Download grabs the last 30 seconds in a moment.',
+      message: 'clip.armed',
       file: null,
       actions: true,
       count: !entitled && confirmNeedsCount.current,
@@ -173,21 +177,21 @@ export function GameScreen(props: Props) {
   async function onDownload() {
     const file = spendFreeClip(await currentFile());
     if (!file) {
-      setConfirm({ message: 'Still buffering the last 30 seconds. Try download again in a second.', file: null, actions: true, count: confirmNeedsCount.current });
+      setConfirm({ message: 'clip.bufferDownload', file: null, actions: true, count: confirmNeedsCount.current });
       return;
     }
     downloadClip([file.blob], file.mime, file.ext);
-    setConfirm({ message: 'Clip ready — the last 30 seconds.', file, actions: true, count: false });
+    setConfirm({ message: 'clip.ready', file, actions: true, count: false });
   }
 
   async function onShare() {
     const file = spendFreeClip(await currentFile());
     if (!file) {
-      setConfirm({ message: 'Still buffering the last 30 seconds. Try share again in a second.', file: null, actions: true, count: confirmNeedsCount.current });
+      setConfirm({ message: 'clip.bufferShare', file: null, actions: true, count: confirmNeedsCount.current });
       return;
     }
     await shareClip(file.blob, file.mime, file.ext);
-    setConfirm({ message: 'Clip ready — the last 30 seconds.', file, actions: true, count: false });
+    setConfirm({ message: 'clip.ready', file, actions: true, count: false });
   }
 
   return (
@@ -207,31 +211,33 @@ export function GameScreen(props: Props) {
           speaking={props.speakingOpp}
           muted={props.opponentMuted}
           voice={game.opponentVoice}
-          tag="Stranger"
+          tag={tr('game.stranger')}
         />
+        <OpponentMicSlot />
+        <MicBannerSlot />
         <div className="board-wrap">
           {props.linkDown ? (
             <div className="banner" data-testid="connection-banner">
-              Reconnecting…
+              {tr('game.reconnecting')}
             </div>
           ) : null}
           {props.graceUntil != null ? <GraceBanner until={props.graceUntil} /> : null}
           {theyOffered ? (
             <div className="banner draw-banner">
-              <span>Draw offer</span>
+              <span>{tr('game.drawOffer')}</span>
               <button type="button" onClick={props.onAcceptDraw}>
-                Accept
+                {tr('game.accept')}
               </button>
               <button type="button" onClick={props.onDeclineDraw}>
-                Decline
+                {tr('game.decline')}
               </button>
             </div>
           ) : null}
           <div className="board-stage">
             {review.view ? (
-              <div className="eval-bar" data-testid="eval-bar" data-cp={review.view.evalLabel} title={review.view.evalLabel}>
+              <div className="eval-bar" data-testid="eval-bar" data-cp={review.view.evalLabel} title={review.view.evalLabel === 'No engine' ? tr('review.noEngine') : review.view.evalLabel}>
                 <i style={{ height: `${review.view.share}%` }} />
-                <span>{review.view.evalLabel}</span>
+                <span>{review.view.evalLabel === 'No engine' ? tr('review.noEngine') : review.view.evalLabel}</span>
               </div>
             ) : null}
             <Board
@@ -255,7 +261,7 @@ export function GameScreen(props: Props) {
             </span>
           ))}
           {props.pendingPromo ? (
-            <div className="promo" data-testid="promotion" role="dialog" aria-label="Choose promotion">
+            <div className="promo" data-testid="promotion" role="dialog" aria-label={tr('game.promoTitle')}>
               <div className="promo-row">
                 {(['q', 'r', 'b', 'n'] as const).map((piece) => (
                   <button key={piece} type="button" data-testid={`promo-${piece}`} onClick={() => props.onPromote(piece)}>
@@ -263,7 +269,7 @@ export function GameScreen(props: Props) {
                   </button>
                 ))}
                 <button type="button" className="texty" data-testid="promo-cancel" onClick={props.onCancelPromo}>
-                  Cancel
+                  {tr('game.cancel')}
                 </button>
               </div>
             </div>
@@ -284,19 +290,22 @@ export function GameScreen(props: Props) {
         {review.view?.san ? (
           <p className="turn-label" data-testid="review-label" data-label={review.view.label ?? ''}>
             {review.view.san}
-            {review.view.label ? ` · ${review.view.label}` : ''}
-            {review.view.busy ? ' · thinking' : ''}
+            {review.view.label ? ` · ${tr(`review.${review.view.label}` as MessageKey)}` : ''}
+            {review.view.busy ? tr('game.thinking') : ''}
           </p>
         ) : null}
         <p className="turn-label" data-testid="turn-label">
-          {finished ? 'Game over' : yourTurn ? 'Your move' : 'Their move'}
-          {game.inCheck && !finished ? ' · check' : ''}
-          {props.streak > 0 ? ` · streak ${props.streak}` : ''}
+          {finished ? tr('game.over') : yourTurn ? tr('game.yourMove') : tr('game.theirMove')}
+          {game.inCheck && !finished ? tr('game.check') : ''}
+          {props.streak > 0 ? tr('game.streak', { n: props.streak }) : ''}
         </p>
         {props.premove ? (
           <button type="button" className="premove" data-testid="premove-banner" onClick={props.onClearPremove}>
-            Premove {props.premove.from}–{props.premove.to}
-            {props.premove.promotion ? `=${props.premove.promotion.toUpperCase()}` : ''} · tap to cancel
+            {tr('game.premove', {
+              from: props.premove.from,
+              to: props.premove.to,
+              promo: props.premove.promotion ? `=${props.premove.promotion.toUpperCase()}` : '',
+            })}
           </button>
         ) : null}
         <PlayerStrip
@@ -312,7 +321,7 @@ export function GameScreen(props: Props) {
           speaking={props.speakingYou}
           muted={props.muted}
           voice={game.yourVoice}
-          tag="You"
+          tag={tr('game.you')}
         />
         <div className="emojis" data-testid="reactions">
           {EMOJIS.map((emoji, index) => (
@@ -323,48 +332,48 @@ export function GameScreen(props: Props) {
         </div>
         <div className="actions">
           <button type="button" className="primary" data-testid="btn-next" onClick={props.onNext}>
-            Next stranger
+            {tr('game.next')}
           </button>
           {game.yourVoice === 'voice' ? (
             <button type="button" className="ghost" data-testid="btn-mute" aria-pressed={props.muted} onClick={props.onMute}>
-              {props.muted ? 'Unmute' : 'Mute'}
+              {props.muted ? tr('game.unmute') : tr('game.mute')}
             </button>
           ) : null}
           <button type="button" className="ghost" data-testid="btn-resign" onClick={props.onResign} disabled={finished}>
-            Resign
+            {tr('game.resign')}
           </button>
           <button type="button" className="ghost" data-testid="btn-draw" onClick={props.onDraw} disabled={finished || youOffered}>
-            {youOffered ? 'Draw offered' : 'Offer draw'}
+            {youOffered ? tr('game.drawOffered') : tr('game.offerDraw')}
           </button>
         </div>
-        {clips.error ? <p className="hint">{clips.error}</p> : null}
+        {clips.error ? <p className="hint">{hasMessageKey(clips.error) ? tr(clips.error) : clips.error}</p> : null}
         {props.needsTap ? (
           <button type="button" className="primary" data-testid="tap-audio" onClick={props.onTapAudio}>
-            Tap to hear them
+            {tr('game.tapHear')}
           </button>
         ) : null}
       </section>
       <aside className="side">
         {game.roomCode ? (
           <div className="voice-card" data-testid="room-card">
-            <p className="kicker">Room {game.roomCode}</p>
-            <p className="hint">Rematch stays in this room. The link works until everyone leaves.</p>
+            <p className="kicker">{tr('game.room', { code: game.roomCode })}</p>
+            <p className="hint">{tr('game.roomHint')}</p>
             <button
               type="button"
               className="ghost"
               data-testid="copy-room"
               onClick={() => void copyText(`${window.location.origin}/?play=${game.roomCode}`)}
             >
-              Copy room link
+              {tr('game.copyRoom')}
             </button>
           </div>
         ) : null}
         <div className="voice-card">
           <p className="kicker">{timeControlBlurb(game.timeControl)}</p>
-          <p data-testid="voice-status">{props.voiceLabel}</p>
-          {props.voiceLabel === 'Failed' ? (
+          <p data-testid="voice-status">{hasMessageKey(props.voiceLabel) ? tr(props.voiceLabel) : props.voiceLabel}</p>
+          {props.voiceLabel === 'voice.failed' ? (
             <button type="button" className="ghost" data-testid="btn-retry-voice" onClick={props.onRetryVoice}>
-              Retry voice
+              {tr('voice.retry')}
             </button>
           ) : null}
         </div>
@@ -379,7 +388,7 @@ export function GameScreen(props: Props) {
         </ol>
         {game.result ? (
           <div className="result" data-testid="game-result" data-result={game.result.reason} data-winner={game.result.winner ?? 'none'} data-reason={game.result.reason}>
-            <h2>{youWon(game) ? 'You won' : game.result.winner ? 'You lost' : resultLine(game.result)}</h2>
+            <h2>{youWon(game) ? tr('game.youWon') : game.result.winner ? tr('game.youLost') : resultLine(game.result)}</h2>
             <p>
               {resultLine(game.result)} · {reasonLabel(game.result.reason)}
             </p>
@@ -400,10 +409,10 @@ export function GameScreen(props: Props) {
             </aside>
             <div className="row wrap">
               <button type="button" data-testid="copy-pgn" data-copied={props.copied ? '1' : '0'} onClick={props.onCopyPgn}>
-                {props.copied ? 'Copied' : 'Copy PGN'}
+                {props.copied ? tr('game.copied') : tr('game.copyPgn')}
               </button>
               <a data-testid="lichess-link" href={lichessAnalysisUrl(game.fen)} target="_blank" rel="noreferrer">
-                Analyze on Lichess
+                {tr('game.lichess')}
               </a>
               <button
                 type="button"
@@ -411,7 +420,7 @@ export function GameScreen(props: Props) {
                 aria-pressed={review.open}
                 onClick={() => {
                   if (!hasPlus('review', props.entitled)) {
-                    props.onPlus('Review is part of YapChess+.');
+                    props.onPlus('plus.review');
                     return;
                   }
                   const next = !review.open;
@@ -419,28 +428,28 @@ export function GameScreen(props: Props) {
                   if (next) props.onFeature('review');
                 }}
               >
-                {review.open ? 'Close review' : 'Review'}
+                {review.open ? tr('game.closeReview') : tr('game.review')}
               </button>
               <button type="button" data-testid="download-share" onClick={props.onDownload}>
-                Save image
+                {tr('game.saveImage')}
               </button>
               <button type="button" className="primary" data-testid="btn-rematch" onClick={props.onRematch} disabled={game.opponentLeft || !game.opponentConnected}>
-                {youRematch ? 'Waiting for rematch' : 'Rematch'}
+                {youRematch ? tr('game.rematchWait') : tr('game.rematch')}
               </button>
             </div>
             {review.open ? (
               <div className="row wrap" data-testid="review-controls">
                 <button type="button" data-testid="review-first" onClick={() => review.setIndex(0)}>
-                  Start
+                  {tr('game.reviewStart')}
                 </button>
                 <button type="button" data-testid="review-prev" onClick={() => review.setIndex(review.index - 1)}>
-                  Back
+                  {tr('game.reviewBack')}
                 </button>
                 <button type="button" data-testid="review-next" onClick={() => review.setIndex(review.index + 1)}>
-                  Forward
+                  {tr('game.reviewForward')}
                 </button>
                 <button type="button" data-testid="review-last" onClick={() => review.setIndex(review.count - 1)}>
-                  End
+                  {tr('game.reviewEnd')}
                 </button>
               </div>
             ) : null}
@@ -455,25 +464,25 @@ export function GameScreen(props: Props) {
             onTheme={props.onTheme}
             onPieceSet={props.onPieceSet}
             onSound={props.onSound}
-            onLocked={() => props.onPlus('Flair is part of YapChess+.')}
+            onLocked={() => props.onPlus('plus.flair')}
           />
           <button type="button" className="texty" data-testid="btn-report" onClick={props.onReport}>
-            Report
+            {tr('game.report')}
           </button>
           <button type="button" className="texty" data-testid="btn-block" onClick={props.onBlock}>
-            Block
+            {tr('game.block')}
           </button>
           <a href={BRAND.handleUrl} target="_blank" rel="noreferrer" data-testid="tiktok-link">
-            {BRAND.handle}
+            {tr('footer.tiktok')}
           </a>
           <a href={BRAND.threadsUrl} target="_blank" rel="noreferrer" data-testid="threads-link">
-            {BRAND.threadsLabel}
+            {tr('footer.threads')}
           </a>
           <a href={BRAND.bookUrl} target="_blank" rel="noreferrer" data-testid="book-link">
-            {BRAND.bookTitle}
+            {tr('footer.book')}
           </a>
           <a href={BRAND.pieceCreditUrl} target="_blank" rel="noreferrer" className="piece-credit" data-testid="piece-credit">
-            {BRAND.pieceCredit}
+            {tr('footer.pieces')}
           </a>
         </div>
       </aside>
@@ -523,12 +532,12 @@ function PlayerStrip(props: {
         </strong>
         <span>
           {props.tag}
-          {props.voice === 'listen' ? ' · listen only' : ''}
-          {props.muted ? ' · muted' : ''}
+          {props.voice === 'listen' ? t('game.listenOnly') : ''}
+          {props.muted ? t('game.muted') : ''}
         </span>
       </div>
       <span data-testid={props.speakingId} data-speaking={props.speaking ? '1' : '0'} className="sr">
-        {props.speaking ? 'speaking' : 'quiet'}
+        {props.speaking ? t('game.speaking') : t('game.quiet')}
       </span>
       <Clock testId={props.clockId} ms={props.ms} running={props.running} active={props.active} />
     </div>
@@ -572,7 +581,7 @@ function GraceBanner({ until }: { until: number }) {
   }, [until]);
   return (
     <div className="banner" data-testid="disconnect-banner">
-      They dropped. Holding the board for {Math.ceil(left / 1000)}s.
+      {t('game.dropped', { seconds: Math.ceil(left / 1000) })}
     </div>
   );
 }

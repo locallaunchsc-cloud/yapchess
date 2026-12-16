@@ -6,6 +6,8 @@ import { TIME_CONTROLS } from '../shared/time';
 import type { LobbyStats, TimeControlId, VoiceMode } from '../shared/types';
 import type { BoardThemeId } from './board-theme';
 import type { PieceSetId } from './pieces';
+import { useT } from './i18n';
+import { MicBannerSlot } from './MicBanner';
 import { MiniBoard } from './MiniBoard';
 import { Settings } from './settings';
 
@@ -37,6 +39,7 @@ type Props = {
 };
 
 export function Lobby(props: Props) {
+  const tr = useT();
   const [draft, setDraft] = useState(props.nickname);
   const [focused, setFocused] = useState(false);
   useEffect(() => {
@@ -46,29 +49,29 @@ export function Lobby(props: Props) {
   return (
     <main className="lobby" data-testid="lobby">
       <section className="hero">
-        <p className="kicker">voice chess for people who talk</p>
+        <p className="kicker">{tr('lobby.kicker')}</p>
         <h1>
           Yap<span>Chess</span>
         </h1>
-        <p className="lede">Mic on, random opponent, talk while you play.</p>
+        <p className="lede">{tr('lobby.lede')}</p>
         <div className="stats">
           <div>
             <strong data-testid="online-count">{props.stats.playersOnline}</strong>
-            <span>players online</span>
+            <span>{tr('lobby.online')}</span>
           </div>
           <div>
             <strong data-testid="games-count">{props.stats.gamesInProgress}</strong>
-            <span>games in progress</span>
+            <span>{tr('lobby.games')}</span>
           </div>
         </div>
         <MiniBoard fen={START} className="preview" pieceSet={props.pieceSet} />
       </section>
       <section className="card">
         <label className="field">
-          <span>You tonight</span>
+          <span>{tr('lobby.youTonight')}</span>
           <input
             data-testid="nickname"
-            aria-label="Nickname"
+            aria-label={tr('lobby.nickname')}
             value={draft}
             maxLength={18}
             onFocus={() => setFocused(true)}
@@ -79,7 +82,7 @@ export function Lobby(props: Props) {
             onChange={(event) => setDraft(event.target.value)}
           />
         </label>
-        <div className="badges" role="group" aria-label="Badge">
+        <div className="badges" role="group" aria-label={tr('lobby.badge')}>
           {BADGES.map((badge) => (
             <button
               key={badge || 'none'}
@@ -95,14 +98,14 @@ export function Lobby(props: Props) {
                 props.onBadge(badge);
               }}
             >
-              {badge || 'None'}
+              {badge || tr('lobby.none')}
             </button>
           ))}
         </div>
         <p className="streak" data-testid="streak">
-          Win streak <strong>{props.streak}</strong>
+          {tr('lobby.streak')} <strong>{props.streak}</strong>
         </p>
-        <div className="choices" role="group" aria-label="Time control">
+        <div className="choices" role="group" aria-label={tr('lobby.time')}>
           {TIME_CONTROLS.map((entry) => (
             <button
               key={entry.id}
@@ -117,7 +120,7 @@ export function Lobby(props: Props) {
             </button>
           ))}
         </div>
-        <p className="hint">Same clock first. If the wait stretches, you may get a shorter one.</p>
+        <p className="hint">{tr('lobby.timeHint')}</p>
         <div className="skill" data-testid="skill-panel">
             <button
               type="button"
@@ -132,37 +135,37 @@ export function Lobby(props: Props) {
                 props.onSkill({ ...props.skill, enabled: !props.skill.enabled });
               }}
             >
-              <strong>{props.skill.enabled ? 'Skill matching on' : 'Skill matching off'}</strong>
-              <span>{props.skill.enabled ? 'only people in both ranges' : 'random, no rating'}</span>
+              <strong>{props.skill.enabled ? tr('lobby.skillOn') : tr('lobby.skillOff')}</strong>
+              <span>{props.skill.enabled ? tr('lobby.skillOnHint') : tr('lobby.skillOffHint')}</span>
             </button>
             {props.skill.enabled ? (
               <div className="skill-range">
                 <label>
-                  Your rating
+                  {tr('lobby.yourRating')}
                   <input
                     data-testid="skill-rating"
                     inputMode="numeric"
-                    aria-label="Your approximate rating"
+                    aria-label={tr('lobby.ratingAria')}
                     value={props.skill.rating}
                     onChange={(event) => props.onSkill({ ...props.skill, rating: Number(event.target.value) })}
                   />
                 </label>
                 <label>
-                  Min
+                  {tr('lobby.min')}
                   <input
                     data-testid="skill-min"
                     inputMode="numeric"
-                    aria-label="Minimum opponent rating"
+                    aria-label={tr('lobby.minAria')}
                     value={props.skill.min}
                     onChange={(event) => props.onSkill({ ...props.skill, min: Number(event.target.value) })}
                   />
                 </label>
                 <label>
-                  Max
+                  {tr('lobby.max')}
                   <input
                     data-testid="skill-max"
                     inputMode="numeric"
-                    aria-label="Maximum opponent rating"
+                    aria-label={tr('lobby.maxAria')}
                     value={props.skill.max}
                     onChange={(event) => props.onSkill({ ...props.skill, max: Number(event.target.value) })}
                   />
@@ -170,10 +173,10 @@ export function Lobby(props: Props) {
               </div>
             ) : null}
             {props.skill.enabled ? (
-              <p className="hint">You only meet someone else who opted in, and only if each rating sits in the other's range.</p>
+              <p className="hint">{tr('lobby.skillHint')}</p>
             ) : null}
           </div>
-        <div className="choices voice" role="group" aria-label="Voice">
+        <div className="choices voice" role="group" aria-label={tr('lobby.voice')}>
           <button
             type="button"
             className={props.voice === 'voice' ? 'choice on' : 'choice'}
@@ -181,8 +184,8 @@ export function Lobby(props: Props) {
             aria-pressed={props.voice === 'voice'}
             onClick={() => props.onVoice('voice')}
           >
-            <strong>Voice on</strong>
-            <span>talk and listen</span>
+            <strong>{tr('lobby.voiceOn')}</strong>
+            <span>{tr('lobby.voiceOnHint')}</span>
           </button>
           <button
             type="button"
@@ -191,15 +194,16 @@ export function Lobby(props: Props) {
             aria-pressed={props.voice === 'listen'}
             onClick={() => props.onVoice('listen')}
           >
-            <strong>Listen only</strong>
-            <span>hear them, stay quiet</span>
+            <strong>{tr('lobby.listen')}</strong>
+            <span>{tr('lobby.listenHint')}</span>
           </button>
         </div>
+        <MicBannerSlot />
         <button type="button" className="primary xl" data-testid="find-match" onClick={props.onFind}>
-          Find a stranger
+          {tr('lobby.find')}
         </button>
         <button type="button" className="ghost xl" data-testid="invite-friend" onClick={props.onInvite}>
-          Invite a friend
+          {tr('lobby.invite')}
         </button>
         <div className="fine">
           <Settings
@@ -213,19 +217,19 @@ export function Lobby(props: Props) {
             onLocked={props.onPlus}
           />
           <button type="button" className="texty" data-testid="plus-open" onClick={props.onPlus}>
-            {props.entitled ? 'YapChess+' : 'Get YapChess+'}
+            {props.entitled ? tr('lobby.plus') : tr('lobby.getPlus')}
           </button>
           <a href={BRAND.handleUrl} target="_blank" rel="noreferrer" data-testid="tiktok-link">
-            {BRAND.handle}
+            {tr('footer.tiktok')}
           </a>
           <a href={BRAND.threadsUrl} target="_blank" rel="noreferrer" data-testid="threads-link">
-            {BRAND.threadsLabel}
+            {tr('footer.threads')}
           </a>
           <a href={BRAND.bookUrl} target="_blank" rel="noreferrer" data-testid="book-link">
-            {BRAND.bookTitle}
+            {tr('footer.book')}
           </a>
           <a href={BRAND.pieceCreditUrl} target="_blank" rel="noreferrer" className="piece-credit" data-testid="piece-credit">
-            {BRAND.pieceCredit}
+            {tr('footer.pieces')}
           </a>
         </div>
       </section>
@@ -244,19 +248,21 @@ export function QueueScreen({
   onCancel: () => void;
   onRandom?: () => void;
 }) {
+  const tr = useT();
   return (
     <main className="center-screen" data-testid="queue-screen">
       <div className="pulse" aria-hidden="true" />
       <h2>{label}</h2>
       <p>{detail}</p>
+      <MicBannerSlot />
       <div className="row">
         {onRandom ? (
           <button type="button" className="primary" data-testid="play-random" onClick={onRandom}>
-            Play anyone
+            {tr('queue.anyone')}
           </button>
         ) : null}
         <button type="button" className="ghost" data-testid="cancel-queue" onClick={onCancel}>
-          Cancel
+          {tr('queue.cancel')}
         </button>
       </div>
     </main>
@@ -272,24 +278,26 @@ export function InviteScreen({
   onCopy: () => void;
   onCancel: () => void;
 }) {
+  const tr = useT();
   const link = code ? `${window.location.origin}/?play=${code}` : '';
   return (
     <main className="center-screen" data-testid="invite-screen">
-      <p className="kicker">Private table</p>
-      <h2>Your room is open.</h2>
+      <p className="kicker">{tr('invite.kicker')}</p>
+      <h2>{tr('invite.title')}</h2>
       <p className="code" data-testid="invite-code">
         {code ?? '······'}
       </p>
-      {link ? <p className="linkish">{link}</p> : <p>Creating the link…</p>}
+      {link ? <p className="linkish">{link}</p> : <p>{tr('invite.creating')}</p>}
+      <MicBannerSlot />
       <div className="row">
         <button type="button" className="primary" data-testid="copy-invite" onClick={onCopy} disabled={!code}>
-          Copy invite link
+          {tr('invite.copy')}
         </button>
         <button type="button" className="ghost" data-testid="cancel-invite" onClick={onCancel}>
-          Cancel
+          {tr('game.cancel')}
         </button>
       </div>
-      <p className="hint">They land in your voice game on the clock you picked. Rematch stays in this room. It closes when everyone leaves.</p>
+      <p className="hint">{tr('invite.hint')}</p>
     </main>
   );
 }

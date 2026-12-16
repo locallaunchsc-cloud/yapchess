@@ -1,11 +1,34 @@
 import express from 'express';
 import { normalizeCreatorCode } from '../shared/creator';
-import { PLUS_PRICE_LABEL } from '../shared/plus';
+import { LANG_STORAGE_KEY, localeFromHints, readCookie, tLocale, type Locale, type MessageKey } from '../shared/i18n';
+import { PLUS_PRICE_LABEL, type PlusStatus } from '../shared/plus';
 import type { PlusBilling } from './billing';
 import type { AppConfig } from './config';
 import type { Logger } from './logger';
 import { plusCookieHeader, readPlusCookie } from './plus-cookie';
 import { renderPlusPage } from './plus-page';
+
+function localeOf(req: express.Request): Locale {
+  return localeFromHints({
+    query: typeof req.query.lang === 'string' ? req.query.lang : null,
+    cookie: readCookie(req.headers.cookie, LANG_STORAGE_KEY),
+    accept: req.get('accept-language'),
+  });
+}
+
+function page(
+  req: express.Request,
+  title: MessageKey,
+  body: MessageKey,
+  extra?: { restoreCode?: string | null; status?: PlusStatus | null; portal?: boolean },
+) {
+  const locale = localeOf(req);
+  return renderPlusPage({ locale, title: tLocale(locale, title), body: tLocale(locale, body), ...extra });
+}
+
+function jsonMessage(req: express.Request, key: MessageKey) {
+  return { message: tLocale(localeOf(req), key), key };
+}
 
 const checkoutHits = new Map<string, number[]>();
 const restoreHits = new Map<string, number[]>();
@@ -45,11 +68,11 @@ export function mountPlusRoutes(
 
   app.post('/api/plus/checkout', express.urlencoded({ extended: false, limit: '1kb' }), async (req, res) => {
     if (!sameOrigin(req, config)) {
-      res.status(403).type('text/plain').send('Forbidden');
+      res.status(403).type('text/plain').send(tLocale(localeOf(req), 'plus.forbidden'));
       return;
     }
     if (!allow(checkoutHits, clientIp(req), 20, 60 * 60_000)) {
-      res.status(429).type('html').send(renderPlusPage({ title: 'Slow down', body: 'Wait a minute, then try YapChess+ again.' }));
+      res.status(429).type('html').send(page(req, 'plus.slowTitle', 'plus.slowBody'));
       return;
     }
     const claim = readPlusCookie(req.headers.cookie, billing.signingSecret);
@@ -60,87 +83,85 @@ export function mountPlusRoutes(
       res.redirect(303, started.url);
     } catch (error) {
       log.warn('plus_checkout', { code: stripeCode(error) });
-      res.status(502).type('html').send(renderPlusPage({ title: 'Checkout unavailable', body: 'Stripe did not start a session. The free board is still here.' }));
+      res.status(502).type('html').send(page(req, 'plus.checkoutTitle', 'plus.checkoutBody'));
     }
   });
 
   app.post('/api/plus/restore', express.json({ limit: '1kb' }), async (req, res) => {
     if (!sameOrigin(req, config)) {
-      res.status(403).json({ message: 'Forbidden' });
+      res.status(403).json(jsonMessage(req, 'plus.forbidden'));
       return;
     }
     if (!allow(restoreHits, clientIp(req), 8, 60 * 60_000)) {
-      res.status(429).json({ message: 'Too many restore attempts. Wait an hour.' });
+      res.status(429).json(jsonMessage(req, 'plus.rateLimit'));
       return;
     }
     const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
     try {
       const result = await billing.restore(code);
       if (!result.ok) {
-        res.status(404).json({ message: result.message });
+        res.status(404).json(jsonMessage(req, 'plus.restoreFail'));
         return;
       }
       res.setHeader('Set-Cookie', plusCookieHeader(result.claim, billing.signingSecret, secure(req, config)));
       res.json({ entitled: true });
     } catch (error) {
       log.warn('plus_restore', { code: stripeCode(error) });
-      res.status(502).json({ message: 'Stripe is unavailable. Try the restore code again in a minute.' });
+      res.status(502).json(jsonMessage(req, 'plus.stripeDown'));
     }
   });
 
   app.post('/api/plus/portal', express.urlencoded({ extended: false, limit: '1kb' }), async (req, res) => {
     if (!sameOrigin(req, config)) {
-      res.status(403).type('text/plain').send('Forbidden');
+      res.status(403).type('text/plain').send(tLocale(localeOf(req), 'plus.forbidden'));
       return;
     }
     const claim = readPlusCookie(req.headers.cookie, billing.signingSecret);
     if (!claim) {
-      res.status(401).type('html').send(renderPlusPage({ title: 'No subscription here', body: 'Subscribe on this browser, or restore with your code, before managing billing.' }));
+      res.status(401).type('html').send(page(req, 'plus.noSubTitle', 'plus.noSubBody'));
       return;
     }
     try {
       const url = await billing.portalUrl(claim, `${originOf(req, config)}/`);
       if (!url) {
-        res.status(409).type('html').send(renderPlusPage({ title: 'No subscription yet', body: 'Get YapChess+ first, then you can update the card or cancel.' }));
+        res.status(409).type('html').send(page(req, 'plus.needPlusTitle', 'plus.needPlusBody'));
         return;
       }
       res.redirect(303, url);
     } catch (error) {
       log.warn('plus_portal', { code: stripeCode(error) });
-      res.status(502).type('html').send(renderPlusPage({ title: 'Portal unavailable', body: 'Stripe did not open the billing portal. The free board is still here.' }));
+      res.status(502).type('html').send(page(req, 'plus.portalTitle', 'plus.portalBody'));
     }
   });
 
   app.get('/plus/success', async (req, res) => {
     const sessionId = typeof req.query.session_id === 'string' ? req.query.session_id : '';
     if (!/^cs_[A-Za-z0-9_]+$/.test(sessionId)) {
-      res.status(400).type('html').send(renderPlusPage({ title: 'Missing checkout', body: 'Start YapChess+ from the board so the browser and the payment stay paired.' }));
+      res.status(400).type('html').send(page(req, 'plus.missingTitle', 'plus.missingBody'));
       return;
     }
     const claim = readPlusCookie(req.headers.cookie, billing.signingSecret);
     if (!claim) {
-      res.status(401).type('html').send(renderPlusPage({ title: 'Open it on the same browser', body: 'This payment is tied to the browser that started checkout. Use the restore code from the receipt page on that browser.' }));
+      res.status(401).type('html').send(page(req, 'plus.sameBrowserTitle', 'plus.sameBrowserBody'));
       return;
     }
     try {
       const result = await billing.completeCheckout(claim, sessionId);
       if (result.kind === 'mismatch') {
-        res.status(403).type('html').send(renderPlusPage({ title: 'Wrong browser', body: 'This checkout belongs to a different YapChess browser.' }));
+        res.status(403).type('html').send(page(req, 'plus.wrongBrowserTitle', 'plus.wrongBrowserBody'));
         return;
       }
       if (result.kind === 'unpaid') {
-        res.status(402).type('html').send(renderPlusPage({ title: 'Payment not finished', body: 'Stripe has not confirmed the subscription.' }));
+        res.status(402).type('html').send(page(req, 'plus.unpaidTitle', 'plus.unpaidBody'));
         return;
       }
       res.setHeader('Set-Cookie', plusCookieHeader(result.claim, billing.signingSecret, secure(req, config)));
       if (result.kind === 'processing') {
-        res.type('html').send(renderPlusPage({ title: 'Confirming payment', body: 'Stripe is still confirming the subscription. Refresh this page in a moment.', status: result.status }));
+        res.type('html').send(page(req, 'plus.confirmingTitle', 'plus.confirmingBody', { status: result.status }));
         return;
       }
       res.type('html').send(
-        renderPlusPage({
-          title: 'YapChess+ is on',
-          body: 'Skill matching, private rooms, clips, review, and flair are unlocked on this browser.',
+        page(req, 'plus.on', 'plus.unlocked', {
           restoreCode: result.status.restoreCode,
           status: result.status,
           portal: true,
@@ -148,7 +169,7 @@ export function mountPlusRoutes(
       );
     } catch (error) {
       log.warn('plus_success', { code: stripeCode(error) });
-      res.status(502).type('html').send(renderPlusPage({ title: 'Still confirming', body: 'Stripe did not answer. Refresh this page in a moment.' }));
+      res.status(502).type('html').send(page(req, 'plus.stillTitle', 'plus.stillBody'));
     }
   });
 

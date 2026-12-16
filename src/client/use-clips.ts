@@ -125,7 +125,7 @@ export function useClipRecorder(active: boolean, input: Input) {
           try {
             begin();
           } catch {
-            setError('This browser can’t record the board.');
+            setError('clip.noBoard');
             setReady(false);
           }
         }
@@ -145,7 +145,7 @@ export function useClipRecorder(active: boolean, input: Input) {
     } catch {
       cancelAnimationFrame(raf);
       void audio.close();
-      setError('This browser can’t record the board.');
+      setError('clip.noBoard');
       setReady(false);
       return;
     }
