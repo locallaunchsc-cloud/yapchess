@@ -1,0 +1,155 @@
+import { BOARD_THEMES, type BoardThemeId } from './board-theme';
+import { readBoard } from './chess-ui';
+
+const WINDOW_MS = 30_000;
+const LETTERS: Record<string, string> = { k: 'K', q: 'Q', r: 'R', b: 'B', n: 'N', p: 'P' };
+
+export type ClipChunk = { at: number; blob: Blob };
+
+export function pickClipMime(supported: (mime: string) => boolean): { mime: string; ext: 'mp4' | 'webm' } | null {
+  const mp4 = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4'];
+  for (const mime of mp4) {
+    if (supported(mime)) return { mime, ext: 'mp4' };
+  }
+  const webm = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
+  for (const mime of webm) {
+    if (supported(mime)) return { mime, ext: 'webm' };
+  }
+  return null;
+}
+
+export function clipsCapability(): { ok: true; mime: string; ext: 'mp4' | 'webm' } | { ok: false; reason: string } {
+  if (typeof HTMLCanvasElement === 'undefined' || typeof HTMLCanvasElement.prototype.captureStream !== 'function') {
+    return { ok: false, reason: 'This browser can’t record the board.' };
+  }
+  if (typeof MediaRecorder === 'undefined') return { ok: false, reason: 'This browser can’t save a video.' };
+  const picked = pickClipMime((mime) => MediaRecorder.isTypeSupported(mime));
+  if (!picked) return { ok: false, reason: 'This browser can’t encode a clip.' };
+  return { ok: true, ...picked };
+}
+
+/** Keep the first chunk (the file header) plus about the last 30 seconds. */
+export function clipParts(chunks: ClipChunk[], now: number, windowMs = WINDOW_MS): Blob[] {
+  if (chunks.length === 0) return [];
+  const header = chunks[0]!;
+  const recent = chunks.filter((chunk, index) => index > 0 && now - chunk.at <= windowMs);
+  return [header.blob, ...recent.map((chunk) => chunk.blob)];
+}
+
+export function paintClip(
+  canvas: HTMLCanvasElement,
+  input: { fen: string; lastMove: { from: string; to: string } | null; theme: BoardThemeId; host: string; now: number; animStart: number },
+) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const size = 640;
+  const bar = 44;
+  if (canvas.width !== size) canvas.width = size;
+  if (canvas.height !== size + bar) canvas.height = size + bar;
+  const theme = BOARD_THEMES.find((entry) => entry.id === input.theme) ?? BOARD_THEMES[0]!;
+  const sq = size / 8;
+  ctx.fillStyle = '#1a1224';
+  ctx.fillRect(0, 0, size, size + bar);
+  for (let rank = 8; rank >= 1; rank -= 1) {
+    for (let file = 0; file < 8; file += 1) {
+      const light = (file + rank) % 2 === 1;
+      ctx.fillStyle = light ? theme.light : theme.dark;
+      ctx.fillRect(file * sq, (8 - rank) * sq, sq, sq);
+    }
+  }
+  const pieces = readBoard(input.fen);
+  let moving: { color: string; type: string; x: number; y: number } | null = null;
+  if (input.lastMove) {
+    const piece = pieces.get(input.lastMove.to);
+    if (piece) {
+      pieces.delete(input.lastMove.to);
+      const from = squareOrigin(input.lastMove.from, sq);
+      const to = squareOrigin(input.lastMove.to, sq);
+      const t = Math.max(0, Math.min(1, (input.now - input.animStart) / 280));
+      const ease = t < 0.5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2;
+      moving = { color: piece.color, type: piece.type, x: from.x + (to.x - from.x) * ease, y: from.y + (to.y - from.y) * ease };
+    }
+  }
+  for (const [square, piece] of pieces) {
+    const origin = squareOrigin(square, sq);
+    drawPiece(ctx, piece.color, piece.type, origin.x, origin.y, sq);
+  }
+  if (moving) drawPiece(ctx, moving.color, moving.type, moving.x, moving.y, sq);
+  ctx.fillStyle = '#1a1224';
+  ctx.fillRect(0, size, size, bar);
+  ctx.fillStyle = '#d6ff4a';
+  ctx.font = '600 18px sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`YapChess · ${input.host}`, 16, size + bar / 2);
+}
+
+function squareOrigin(square: string, sq: number) {
+  const file = square.charCodeAt(0) - 97;
+  const rank = Number(square[1]);
+  return { x: file * sq, y: (8 - rank) * sq };
+}
+
+function drawPiece(ctx: CanvasRenderingContext2D, color: string, type: string, x: number, y: number, sq: number) {
+  ctx.fillStyle = color === 'w' ? '#fffaf3' : '#1a1224';
+  ctx.beginPath();
+  ctx.arc(x + sq / 2, y + sq / 2, sq * 0.32, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = color === 'w' ? '#24182f' : '#f7f1e8';
+  ctx.font = `700 ${Math.round(sq * 0.42)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(LETTERS[type] ?? '?', x + sq / 2, y + sq / 2 + 1);
+}
+
+const CLIP_SEEN = 'yapchess-clip-seen';
+
+export function clipIntroFresh(): boolean {
+  try {
+    return localStorage.getItem(CLIP_SEEN) !== '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markClipIntroSeen() {
+  try {
+    localStorage.setItem(CLIP_SEEN, '1');
+  } catch {
+    /* private mode */
+  }
+}
+
+export async function shareClip(blob: Blob, mime: string, ext: string): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  const file = new File([blob], `yapchess-clip.${ext}`, { type: mime });
+  const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
+  try {
+    if (nav.share && nav.canShare?.({ files: [file] })) {
+      await nav.share({ files: [file], title: 'YapChess clip' });
+      return 'shared';
+    }
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return 'cancelled';
+  }
+  try {
+    if (nav.share) {
+      await nav.share({ title: 'YapChess', text: 'A clip from YapChess', url: location.href });
+      return 'shared';
+    }
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return 'cancelled';
+  }
+  return downloadClip([blob], mime, ext) ? 'downloaded' : 'cancelled';
+}
+
+export function downloadClip(parts: Blob[], mime: string, ext: string) {
+  if (parts.length === 0 || typeof document === 'undefined') return false;
+  const blob = new Blob(parts, { type: mime });
+  if (blob.size === 0) return false;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `yapchess-clip.${ext}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return true;
+}

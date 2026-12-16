@@ -1,0 +1,8 @@
+Stockfish 19 lite, single-threaded, loaded only when a finished game is reviewed.
+
+stockfish.js and stockfish.wasm are the stockfish-19-lite-single build from
+https://github.com/nmrugg/stockfish.js release v19.0.2.
+
+Stockfish is free software by the Stockfish authors, licensed under the
+GNU General Public License version 3. Source: https://github.com/official-stockfish/Stockfish
+The JavaScript port is also GPL-3.0: https://github.com/nmrugg/stockfish.js

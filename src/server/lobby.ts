@@ -35,6 +35,7 @@ type Session = {
   lastReactionAt: number;
   prefs: { timeControl: TimeControlId; voice: VoiceMode };
   skill: SkillSeek | null;
+  clipsOn: boolean;
   gameId: string | null;
   color: Color | null;
   inviteCode: string | null;
@@ -671,6 +672,19 @@ export class Lobby {
     this.flush();
   }
 
+  setClips(playerId: string, payload: unknown) {
+    if (!hasPlus('clips')) return;
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    const on = asRecord(payload).on === true;
+    session.clipsOn = on;
+    const game = this.gameOf(playerId);
+    if (!game) return;
+    game.setClips(playerId, on);
+    this.pushState(game);
+    this.flush();
+  }
+
   featureUsed(playerId: string, payload: unknown) {
     const session = this.sessions.get(playerId);
     if (!session) return;
@@ -710,6 +724,7 @@ export class Lobby {
       lastReactionAt: 0,
       prefs: { timeControl: '5', voice: 'voice' },
       skill: null,
+      clipsOn: false,
       gameId: null,
       color: null,
       inviteCode: null,
@@ -895,6 +910,8 @@ export class Lobby {
       black: { id: black.id, nickname: black.nickname, voice: black.prefs.voice, badge: black.badge },
     });
     if (mode === 'invite') game.roomCode = a.inviteCode ?? b.inviteCode;
+    if (white.clipsOn) game.setClips(white.id, true);
+    if (black.clipsOn) game.setClips(black.id, true);
     this.games.set(game.id, game);
     this.bind(white, game, 'w');
     this.bind(black, game, 'b');

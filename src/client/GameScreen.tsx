@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { BRAND } from '../shared/brand';
 import { formatClock } from '../shared/clock-format';
+import { hasPlus } from '../shared/plus';
 import { timeControlBlurb } from '../shared/time';
 import { EMOJIS, type GameView } from '../shared/types';
 import type { BoardThemeId } from './board-theme';
 import type { PieceSetId } from './pieces';
 import { Board } from './Board';
+import { ClipDock } from './ClipDock';
+import { clipIntroFresh, downloadClip, markClipIntroSeen, shareClip } from './clips';
 import { MiniBoard } from './MiniBoard';
 import { Piece } from './pieces';
+import { useReview } from './review-session';
 import { Settings } from './settings';
 import { copyText, lichessAnalysisUrl, reasonLabel, resultLine, siteHost } from './share';
+import { useClipRecorder } from './use-clips';
 
 type Floater = { id: string; emoji: string; yours: boolean };
 type Premove = { from: string; to: string; promotion?: string };
@@ -35,6 +40,8 @@ type Props = {
   theme: BoardThemeId;
   pieceSet: PieceSetId;
   copied: boolean;
+  localStream: MediaStream | null;
+  remoteStream: MediaStream | null;
   remoteAudioRef: RefObject<HTMLAudioElement | null>;
   onMove: (from: string, to: string) => void;
   onPromote: (piece: 'q' | 'r' | 'b' | 'n') => void;
@@ -57,6 +64,8 @@ type Props = {
   onPieceSet: (id: PieceSetId) => void;
   onReport: () => void;
   onBlock: () => void;
+  onClips: (on: boolean) => void;
+  onFeature: (feature: 'clips' | 'review') => void;
 };
 
 export function GameScreen(props: Props) {
@@ -77,6 +86,26 @@ export function GameScreen(props: Props) {
     clockId: youWhite ? 'clock-black' : 'clock-white',
   } as const;
   const finished = game.status === 'finished' || Boolean(game.result);
+  const review = useReview(game.id, game.history);
+  const entitled = hasPlus('clips');
+  const [clipsOn, setClipsOn] = useState(game.yourClips);
+  const [intro, setIntro] = useState(clipIntroFresh);
+  const [upgrade, setUpgrade] = useState(false);
+  const [confirm, setConfirm] = useState<{ message: string; file: { blob: Blob; mime: string; ext: string } | null; actions: boolean } | null>(null);
+  useEffect(() => {
+    setClipsOn(game.yourClips);
+    setConfirm(null);
+  }, [game.id]);
+  useEffect(() => {
+    if (game.yourClips) setClipsOn(true);
+  }, [game.yourClips]);
+  const clips = useClipRecorder(clipsOn && entitled, {
+    local: props.localStream,
+    remote: props.remoteStream,
+    fen: review.view?.fen ?? props.fen,
+    lastMove: review.view?.lastMove ?? props.lastMove,
+    theme: props.theme,
+  });
   const yourTurn = !finished && game.turn === game.yourColor;
   const youSide = youWhite ? 'white' : 'black';
   const youOffered = game.drawOffer === youSide;
@@ -84,6 +113,62 @@ export function GameScreen(props: Props) {
   const youRematch = youWhite ? game.rematchWhite : game.rematchBlack;
   const status = game.result?.reason ?? (game.inCheck ? 'check' : 'active');
   const rows = moveRows(game);
+
+  function dismissIntro() {
+    markClipIntroSeen();
+    setIntro(false);
+  }
+
+  async function onClipIt() {
+    dismissIntro();
+    if (!entitled) {
+      setUpgrade(true);
+      return;
+    }
+    if (!clips.capability.ok) {
+      setConfirm({ message: clips.capability.reason, file: null, actions: false });
+      return;
+    }
+    const justArmed = !clipsOn;
+    if (justArmed) {
+      setClipsOn(true);
+      props.onClips(true);
+      props.onFeature('clips');
+    }
+    setConfirm({ message: 'Saving the last 30 seconds…', file: null, actions: true });
+    if (justArmed) await new Promise((resolve) => window.setTimeout(resolve, 900));
+    const file = await clips.capture();
+    setConfirm(
+      file
+        ? { message: 'Clip ready — the last 30 seconds.', file, actions: true }
+        : { message: 'Clip is on. Download grabs the last 30 seconds in a moment.', file: null, actions: true },
+    );
+  }
+
+  async function currentFile() {
+    if (confirm?.file) return confirm.file;
+    return clips.capture();
+  }
+
+  async function onDownload() {
+    const file = await currentFile();
+    if (!file) {
+      setConfirm({ message: 'Still buffering the last 30 seconds. Try download again in a second.', file: null, actions: true });
+      return;
+    }
+    downloadClip([file.blob], file.mime, file.ext);
+    setConfirm({ message: 'Clip ready — the last 30 seconds.', file, actions: true });
+  }
+
+  async function onShare() {
+    const file = await currentFile();
+    if (!file) {
+      setConfirm({ message: 'Still buffering the last 30 seconds. Try share again in a second.', file: null, actions: true });
+      return;
+    }
+    await shareClip(file.blob, file.mime, file.ext);
+    setConfirm({ message: 'Clip ready — the last 30 seconds.', file, actions: true });
+  }
 
   return (
     <main className="table" data-testid="game">
@@ -122,19 +207,28 @@ export function GameScreen(props: Props) {
               </button>
             </div>
           ) : null}
-          <Board
-            fen={props.fen}
-            orientation={game.yourColor}
-            yourColor={game.yourColor}
-            turn={game.turn}
-            interactive={!finished && !props.pendingPromo}
-            lastMove={props.lastMove}
-            premove={props.premove}
-            inCheck={game.inCheck}
-            status={status}
-            pieceSet={props.pieceSet}
-            onMove={props.onMove}
-          />
+          <div className="board-stage">
+            {review.view ? (
+              <div className="eval-bar" data-testid="eval-bar" data-cp={review.view.evalLabel} title={review.view.evalLabel}>
+                <i style={{ height: `${review.view.share}%` }} />
+                <span>{review.view.evalLabel}</span>
+              </div>
+            ) : null}
+            <Board
+              fen={review.view?.fen ?? props.fen}
+              orientation={game.yourColor}
+              yourColor={game.yourColor}
+              turn={review.view?.turn ?? game.turn}
+              interactive={!finished && !props.pendingPromo && !review.open}
+              lastMove={review.view?.lastMove ?? props.lastMove}
+              premove={review.open ? null : props.premove}
+              inCheck={review.open ? false : game.inCheck}
+              status={status}
+              pieceSet={props.pieceSet}
+              coach={review.view?.coach ?? null}
+              onMove={props.onMove}
+            />
+          </div>
           {props.reactions.map((item) => (
             <span key={item.id} className={item.yours ? 'floater you' : 'floater them'}>
               {item.emoji}
@@ -155,6 +249,26 @@ export function GameScreen(props: Props) {
             </div>
           ) : null}
         </div>
+        <ClipDock
+          intro={intro}
+          clipsOn={clipsOn || game.yourClips}
+          opponentOnly={game.opponentClips && !clipsOn && !game.yourClips}
+          confirm={confirm}
+          upgrade={upgrade}
+          onClip={() => void onClipIt()}
+          onDismissIntro={dismissIntro}
+          onDownload={() => void onDownload()}
+          onShare={() => void onShare()}
+          onCloseConfirm={() => setConfirm(null)}
+          onCloseUpgrade={() => setUpgrade(false)}
+        />
+        {review.view?.san ? (
+          <p className="turn-label" data-testid="review-label" data-label={review.view.label ?? ''}>
+            {review.view.san}
+            {review.view.label ? ` · ${review.view.label}` : ''}
+            {review.view.busy ? ' · thinking' : ''}
+          </p>
+        ) : null}
         <p className="turn-label" data-testid="turn-label">
           {finished ? 'Game over' : yourTurn ? 'Your move' : 'Their move'}
           {game.inCheck && !finished ? ' · check' : ''}
@@ -204,6 +318,7 @@ export function GameScreen(props: Props) {
             {youOffered ? 'Draw offered' : 'Offer draw'}
           </button>
         </div>
+        {clips.error ? <p className="hint">{clips.error}</p> : null}
         {props.needsTap ? (
           <button type="button" className="primary" data-testid="tap-audio" onClick={props.onTapAudio}>
             Tap to hear them
@@ -271,6 +386,20 @@ export function GameScreen(props: Props) {
               <a data-testid="lichess-link" href={lichessAnalysisUrl(game.fen)} target="_blank" rel="noreferrer">
                 Analyze on Lichess
               </a>
+              {hasPlus('review') ? (
+                <button
+                  type="button"
+                  data-testid="btn-review"
+                  aria-pressed={review.open}
+                  onClick={() => {
+                    const next = !review.open;
+                    review.setOpen(next);
+                    if (next) props.onFeature('review');
+                  }}
+                >
+                  {review.open ? 'Close review' : 'Review'}
+                </button>
+              ) : null}
               <button type="button" data-testid="download-share" onClick={props.onDownload}>
                 Save image
               </button>
@@ -278,6 +407,22 @@ export function GameScreen(props: Props) {
                 {youRematch ? 'Waiting for rematch' : 'Rematch'}
               </button>
             </div>
+            {review.open ? (
+              <div className="row wrap" data-testid="review-controls">
+                <button type="button" data-testid="review-first" onClick={() => review.setIndex(0)}>
+                  Start
+                </button>
+                <button type="button" data-testid="review-prev" onClick={() => review.setIndex(review.index - 1)}>
+                  Back
+                </button>
+                <button type="button" data-testid="review-next" onClick={() => review.setIndex(review.index + 1)}>
+                  Forward
+                </button>
+                <button type="button" data-testid="review-last" onClick={() => review.setIndex(review.count - 1)}>
+                  End
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : null}
         <div className="fine">

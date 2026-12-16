@@ -629,6 +629,8 @@ export function App() {
           theme={boardTheme}
           pieceSet={pieceSet}
           copied={copied}
+          localStream={localStream}
+          remoteStream={remoteStream}
           remoteAudioRef={remoteAudioRef}
           onMove={requestMove}
           onPromote={promote}
@@ -676,6 +678,8 @@ export function App() {
           }}
           onReport={() => socketRef.current?.emit('report', { note: '' })}
           onBlock={() => socketRef.current?.emit('block')}
+          onClips={(on) => socketRef.current?.emit('clips', { on })}
+          onFeature={(feature) => socketRef.current?.emit('feature_used', { feature })}
         />
       ) : null}
       {toast ? (

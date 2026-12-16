@@ -60,6 +60,8 @@ export type GameView = {
   pgn: string;
   /** Set for a private room so both players can share or rematch on the same link. */
   roomCode: string | null;
+  yourClips: boolean;
+  opponentClips: boolean;
 };
 
 export type IceServer = {

@@ -38,6 +38,8 @@ export class GameRoom {
   lastMove: { from: string; to: string } | null = null;
   endNotified = false;
   roomCode: string | null = null;
+  whiteClips = false;
+  blackClips = false;
 
   constructor(opts: {
     id: string;
@@ -90,6 +92,11 @@ export class GameRoom {
 
   bothConnected(): boolean {
     return this.whiteConnected && this.blackConnected;
+  }
+
+  setClips(playerId: string, on: boolean) {
+    if (playerId === this.whiteId) this.whiteClips = on;
+    else if (playerId === this.blackId) this.blackClips = on;
   }
 
   setNickname(playerId: string, nickname: string, badge?: string) {
@@ -358,6 +365,8 @@ export class GameRoom {
       opponentLeft: youWhite ? this.blackLeft : this.whiteLeft,
       pgn: this.chess.pgn(),
       roomCode: this.roomCode,
+      yourClips: youWhite ? this.whiteClips : this.blackClips,
+      opponentClips: youWhite ? this.blackClips : this.whiteClips,
     };
   }
 }

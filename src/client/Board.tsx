@@ -16,6 +16,7 @@ type Props = {
   inCheck: boolean;
   status: string;
   pieceSet?: PieceSetId;
+  coach?: { from: string; to: string } | null;
   onMove: (from: string, to: string) => void;
 };
 
@@ -30,6 +31,7 @@ export function Board({
   inCheck,
   status,
   pieceSet = 'yap',
+  coach = null,
   onMove,
 }: Props) {
   const pieces = useMemo(() => readBoard(fen), [fen]);
@@ -226,6 +228,9 @@ export function Board({
           <marker id="yap-arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="3.2" markerHeight="3.2" orient="auto">
             <path d="M1 1.2 11 6 1 10.8Z" fill="#d6ff4a" stroke="#24182f" strokeWidth="1" strokeLinejoin="round" />
           </marker>
+          <marker id="yap-coach" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="3.2" markerHeight="3.2" orient="auto">
+            <path d="M1 1.2 11 6 1 10.8Z" fill="#7ec8ff" stroke="#102033" strokeWidth="1" strokeLinejoin="round" />
+          </marker>
         </defs>
         {marks.map((square) => {
           const center = squareCenter(square, orientation);
@@ -242,6 +247,19 @@ export function Board({
             />
           );
         })}
+        {coach ? (
+          <g data-testid="coach-arrow" data-from={coach.from} data-to={coach.to}>
+            <polyline
+              points={arrowPoints(coach.from, coach.to, orientation).map((point) => `${point.x},${point.y}`).join(' ')}
+              fill="none"
+              stroke="#7ec8ff"
+              strokeWidth="0.16"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              markerEnd="url(#yap-coach)"
+            />
+          </g>
+        ) : null}
         {drawn.map((arrow) => {
           const points = arrowPoints(arrow.from, arrow.to, orientation)
             .map((point) => `${point.x},${point.y}`)

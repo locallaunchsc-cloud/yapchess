@@ -406,6 +406,22 @@ describe('matchmaking', () => {
     expect(lobby.inspect(black.id)?.whiteId).toBe(white.id);
   });
 
+  it('tells both players when clips are on', () => {
+    const { lobby, white, black, events } = pair();
+    lobby.setClips(white.id, { on: true });
+    const yours = eventsOf(events, white.id, 'state').at(-1)?.payload.game as { yourClips?: boolean; opponentClips?: boolean };
+    const theirs = eventsOf(events, black.id, 'state').at(-1)?.payload.game as { yourClips?: boolean; opponentClips?: boolean };
+    expect(yours.yourClips).toBe(true);
+    expect(yours.opponentClips).toBe(false);
+    expect(theirs.yourClips).toBe(false);
+    expect(theirs.opponentClips).toBe(true);
+    lobby.resign(white.id);
+    lobby.rematch(white.id);
+    lobby.rematch(black.id);
+    const again = eventsOf(events, white.id, 'matched').at(-1)?.payload.game as { yourClips?: boolean };
+    expect(again.yourClips).toBe(true);
+  });
+
   it('issues a fresh session when the token is unknown', () => {
     const { lobby } = createTestLobby();
     const first = lobby.hello('s', { nickname: 'Ada' }).session;

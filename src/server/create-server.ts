@@ -264,6 +264,7 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, maxPerIp: number) {
     socket.on('reaction', (payload: unknown) => guard(() => lobby.reaction(playerId as string, payload)));
     socket.on('set_nickname', (payload: unknown) => guard(() => lobby.setNickname(playerId as string, payload)));
     socket.on('feature_used', (payload: unknown) => guard(() => lobby.featureUsed(playerId as string, payload)));
+    socket.on('clips', (payload: unknown) => guard(() => lobby.setClips(playerId as string, payload)));
     socket.on('voice_state', (payload: unknown) => guard(() => lobby.setMuted(playerId as string, payload)));
     socket.on('signal', (payload: unknown) => guard(() => lobby.signal(playerId as string, payload)));
     socket.on('test_set_fen', (payload: unknown) =>
