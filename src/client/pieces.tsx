@@ -1,11 +1,63 @@
 import type { Color } from '../shared/types';
 
-export function Piece({ color, type }: { color: Color; type: string }) {
-  const fill = color === 'w' ? '#fffaf3' : '#1a1224';
+export const PIECE_SETS = [
+  { id: 'yap', name: 'Yap' },
+  { id: 'ink', name: 'Ink' },
+  { id: 'letters', name: 'Letters' },
+] as const;
+
+export type PieceSetId = (typeof PIECE_SETS)[number]['id'];
+
+const PIECE_KEY = 'yapchess-pieces';
+
+export function isPieceSet(value: string | null | undefined): value is PieceSetId {
+  return PIECE_SETS.some((entry) => entry.id === value);
+}
+
+export function loadPieceSet(): PieceSetId {
+  try {
+    const saved = localStorage.getItem(PIECE_KEY);
+    return isPieceSet(saved) ? saved : 'yap';
+  } catch {
+    return 'yap';
+  }
+}
+
+export function savePieceSet(id: PieceSetId) {
+  try {
+    localStorage.setItem(PIECE_KEY, id);
+  } catch {
+    /* private mode */
+  }
+}
+
+const LETTERS: Record<string, string> = { k: 'K', q: 'Q', r: 'R', b: 'B', n: 'N', p: 'P' };
+
+export function Piece({ color, type, set = 'yap' }: { color: Color; type: string; set?: PieceSetId }) {
   const stroke = color === 'w' ? '#24182f' : '#f7f1e8';
+  const fill = set === 'ink' ? 'none' : color === 'w' ? '#fffaf3' : '#1a1224';
+  if (set === 'letters') {
+    return (
+      <svg viewBox="0 0 45 45" className="piece-svg" aria-hidden="true">
+        <text
+          x="22.5"
+          y="31"
+          textAnchor="middle"
+          fontSize="26"
+          fontFamily="Syne, sans-serif"
+          fontWeight="700"
+          fill={fill}
+          stroke={stroke}
+          strokeWidth="1.2"
+        >
+          {LETTERS[type] ?? 'P'}
+        </text>
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 45 45" className="piece-svg" aria-hidden="true">
-      <g fill={fill} stroke={stroke} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+      <g fill={fill} stroke={stroke} strokeWidth={set === 'ink' ? '2.6' : '2'} strokeLinejoin="round" strokeLinecap="round">
         {shape(type, stroke)}
       </g>
     </svg>

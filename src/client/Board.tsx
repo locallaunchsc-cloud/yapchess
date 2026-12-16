@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { Color } from '../shared/types';
 import { arrowPoints, squareCenter, toggleArrow, toggleMark, type Arrow } from './arrows';
 import { kingSquare, legalTargets, readBoard, sideFen } from './chess-ui';
-import { Piece } from './pieces';
+import { Piece, type PieceSetId } from './pieces';
 
 type Props = {
   fen: string;
@@ -15,6 +15,7 @@ type Props = {
   premove: { from: string; to: string } | null;
   inCheck: boolean;
   status: string;
+  pieceSet?: PieceSetId;
   onMove: (from: string, to: string) => void;
 };
 
@@ -28,6 +29,7 @@ export function Board({
   premove,
   inCheck,
   status,
+  pieceSet = 'yap',
   onMove,
 }: Props) {
   const pieces = useMemo(() => readBoard(fen), [fen]);
@@ -213,7 +215,7 @@ export function Board({
               >
                 {showRank ? <span className="coord rank">{rank}</span> : null}
                 {showFile ? <span className="coord file">{file}</span> : null}
-                {piece ? <Piece color={piece.color} type={piece.type} /> : null}
+                {piece ? <Piece color={piece.color} type={piece.type} set={pieceSet} /> : null}
               </button>
             );
           }),
@@ -262,7 +264,7 @@ export function Board({
       </svg>
       {createPortal(
         <div ref={ghostRef} className={dragging ? 'drag-piece' : 'drag-piece off'} aria-hidden="true">
-          {dragPiece ? <Piece color={dragPiece.color} type={dragPiece.type} /> : null}
+          {dragPiece ? <Piece color={dragPiece.color} type={dragPiece.type} set={pieceSet} /> : null}
         </div>,
         document.body,
       )}

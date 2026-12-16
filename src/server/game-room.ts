@@ -4,7 +4,7 @@ import { canPossiblyCheckmate } from './material';
 
 const PROMOTIONS = new Set(['q', 'r', 'b', 'n']);
 
-export type Slot = { id: string; nickname: string; voice: VoiceMode };
+export type Slot = { id: string; nickname: string; voice: VoiceMode; badge?: string };
 
 export class GameRoom {
   readonly id: string;
@@ -16,6 +16,8 @@ export class GameRoom {
   blackId: string;
   whiteName: string;
   blackName: string;
+  whiteBadge = '';
+  blackBadge = '';
   whiteVoice: VoiceMode;
   blackVoice: VoiceMode;
   whiteMs: number;
@@ -56,6 +58,8 @@ export class GameRoom {
     this.blackId = opts.black.id;
     this.whiteName = opts.white.nickname;
     this.blackName = opts.black.nickname;
+    this.whiteBadge = opts.white.badge ?? '';
+    this.blackBadge = opts.black.badge ?? '';
     this.whiteVoice = opts.white.voice;
     this.blackVoice = opts.black.voice;
     this.whiteMs = opts.initialMs;
@@ -88,9 +92,14 @@ export class GameRoom {
     return this.whiteConnected && this.blackConnected;
   }
 
-  setNickname(playerId: string, nickname: string) {
-    if (playerId === this.whiteId) this.whiteName = nickname;
-    else if (playerId === this.blackId) this.blackName = nickname;
+  setNickname(playerId: string, nickname: string, badge?: string) {
+    if (playerId === this.whiteId) {
+      this.whiteName = nickname;
+      if (badge != null) this.whiteBadge = badge;
+    } else if (playerId === this.blackId) {
+      this.blackName = nickname;
+      if (badge != null) this.blackBadge = badge;
+    }
     this.stampHeaders();
   }
 
@@ -328,6 +337,8 @@ export class GameRoom {
       yourColor,
       whiteName: this.whiteName,
       blackName: this.blackName,
+      whiteBadge: this.whiteBadge,
+      blackBadge: this.blackBadge,
       whiteMs,
       blackMs,
       serverNow: now,

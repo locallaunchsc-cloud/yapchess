@@ -38,6 +38,8 @@ export type GameView = {
   yourColor: Color;
   whiteName: string;
   blackName: string;
+  whiteBadge: string;
+  blackBadge: string;
   whiteMs: number;
   blackMs: number;
   serverNow: number;

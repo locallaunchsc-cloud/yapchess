@@ -4,6 +4,7 @@ import { formatClock } from '../shared/clock-format';
 import { timeControlBlurb } from '../shared/time';
 import { EMOJIS, type GameView } from '../shared/types';
 import type { BoardThemeId } from './board-theme';
+import type { PieceSetId } from './pieces';
 import { Board } from './Board';
 import { MiniBoard } from './MiniBoard';
 import { Piece } from './pieces';
@@ -32,6 +33,7 @@ type Props = {
   reactions: Floater[];
   soundOn: boolean;
   theme: BoardThemeId;
+  pieceSet: PieceSetId;
   copied: boolean;
   remoteAudioRef: RefObject<HTMLAudioElement | null>;
   onMove: (from: string, to: string) => void;
@@ -52,6 +54,7 @@ type Props = {
   onDownload: () => void;
   onSound: () => void;
   onTheme: (id: BoardThemeId) => void;
+  onPieceSet: (id: PieceSetId) => void;
   onReport: () => void;
   onBlock: () => void;
 };
@@ -61,12 +64,14 @@ export function GameScreen(props: Props) {
   const youWhite = game.yourColor === 'w';
   const you = {
     name: youWhite ? game.whiteName : game.blackName,
+    badge: youWhite ? game.whiteBadge : game.blackBadge,
     color: game.yourColor,
     ms: youWhite ? game.whiteMs : game.blackMs,
     clockId: youWhite ? 'clock-white' : 'clock-black',
   };
   const opp = {
     name: youWhite ? game.blackName : game.whiteName,
+    badge: youWhite ? game.blackBadge : game.whiteBadge,
     color: youWhite ? 'b' : 'w',
     ms: youWhite ? game.blackMs : game.whiteMs,
     clockId: youWhite ? 'clock-black' : 'clock-white',
@@ -88,6 +93,7 @@ export function GameScreen(props: Props) {
           testId="player-opp"
           speakingId="speaking-opp"
           name={opp.name}
+          badge={opp.badge}
           color={opp.color}
           ms={opp.ms}
           clockId={opp.clockId}
@@ -126,6 +132,7 @@ export function GameScreen(props: Props) {
             premove={props.premove}
             inCheck={game.inCheck}
             status={status}
+            pieceSet={props.pieceSet}
             onMove={props.onMove}
           />
           {props.reactions.map((item) => (
@@ -138,7 +145,7 @@ export function GameScreen(props: Props) {
               <div className="promo-row">
                 {(['q', 'r', 'b', 'n'] as const).map((piece) => (
                   <button key={piece} type="button" data-testid={`promo-${piece}`} onClick={() => props.onPromote(piece)}>
-                    <Piece color={game.yourColor} type={piece} />
+                    <Piece color={game.yourColor} type={piece} set={props.pieceSet} />
                   </button>
                 ))}
                 <button type="button" className="texty" data-testid="promo-cancel" onClick={props.onCancelPromo}>
@@ -163,6 +170,7 @@ export function GameScreen(props: Props) {
           testId="player-you"
           speakingId="speaking-you"
           name={you.name}
+          badge={you.badge}
           color={you.color}
           ms={you.ms}
           clockId={you.clockId}
@@ -253,7 +261,7 @@ export function GameScreen(props: Props) {
                   <i className="swatch black" /> {game.blackName}
                 </span>
               </div>
-              <MiniBoard fen={game.fen} />
+              <MiniBoard fen={game.fen} pieceSet={props.pieceSet} />
               <p className="share-url">{siteHost()}</p>
             </aside>
             <div className="row wrap">
@@ -273,7 +281,14 @@ export function GameScreen(props: Props) {
           </div>
         ) : null}
         <div className="fine">
-          <Settings theme={props.theme} soundOn={props.soundOn} onTheme={props.onTheme} onSound={props.onSound} />
+          <Settings
+            theme={props.theme}
+            pieceSet={props.pieceSet}
+            soundOn={props.soundOn}
+            onTheme={props.onTheme}
+            onPieceSet={props.onPieceSet}
+            onSound={props.onSound}
+          />
           <button type="button" className="texty" data-testid="btn-report" onClick={props.onReport}>
             Report
           </button>
@@ -310,6 +325,7 @@ function PlayerStrip(props: {
   testId: string;
   speakingId: string;
   name: string;
+  badge: string;
   color: 'w' | 'b';
   ms: number;
   clockId: string;
@@ -324,7 +340,10 @@ function PlayerStrip(props: {
     <div className={props.speaking ? 'player speaking' : 'player'} data-testid={props.testId} data-color={props.color}>
       <span className={props.color === 'w' ? 'avatar white' : 'avatar black'} aria-hidden="true" />
       <div className="who">
-        <strong>{props.name}</strong>
+        <strong>
+          {props.badge ? <span className="name-badge">{props.badge}</span> : null}
+          {props.name}
+        </strong>
         <span>
           {props.tag}
           {props.voice === 'listen' ? ' · listen only' : ''}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
+import type { Badge } from '../shared/flair';
 import { randomNickname } from '../shared/names';
 import { parseSkill, type SkillSeek } from '../shared/skill';
 import { soundFor } from '../shared/sounds';
@@ -9,6 +10,7 @@ import type { GameView, IceServer, LobbyStats, SessionInfo, TimeControlId, Voice
 import { friendlyMicError, micAvailable, unlockAudio, useSpeaking } from './audio';
 import { chooseIce, shouldRestartVoice } from './ice';
 import { loadBoardTheme, saveBoardTheme, type BoardThemeId } from './board-theme';
+import { loadPieceSet, savePieceSet, type PieceSetId } from './pieces';
 import { isPromotion, playMove, type Promotion } from './chess-ui';
 import { GameScreen } from './GameScreen';
 import { AgeGate, Explainer, MicPrompt } from './gates';
@@ -19,6 +21,7 @@ import { playSound, setSoundEnabled } from './sfx';
 import {
   hasAck,
   hasIntro,
+  loadBadge,
   joinCodeFromLocation,
   loadIdentity,
   loadPrefs,
@@ -27,6 +30,7 @@ import {
   loadStreak,
   patchNickname,
   saveAck,
+  saveBadge,
   saveIdentity,
   saveIntro,
   savePrefs,
@@ -56,6 +60,8 @@ export function App() {
   const [voiceMode, setVoiceMode] = useState<VoiceMode>(initialPrefs.voice);
   const [soundOn, setSoundOn] = useState(() => loadSound());
   const [boardTheme, setBoardTheme] = useState<BoardThemeId>(() => loadBoardTheme());
+  const [pieceSet, setPieceSet] = useState<PieceSetId>(() => loadPieceSet());
+  const [badge, setBadge] = useState<Badge>(() => loadBadge());
   const [skill, setSkill] = useState(() => loadSkill());
   const [skillWait, setSkillWait] = useState<SkillSeek | null>(null);
   const [game, setGame] = useState<GameView | null>(null);
@@ -90,6 +96,7 @@ export function App() {
   const pendingRef = useRef<Action | null>(null);
   const prefsRef = useRef({ timeControl: initialPrefs.timeControl, voice: initialPrefs.voice });
   const skillRef = useRef(skill);
+  const badgeRef = useRef(badge);
   const mutedRef = useRef(false);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
@@ -236,7 +243,7 @@ export function App() {
 
     const hello = () => {
       const saved = loadIdentity();
-      socket.emit('hello', saved ?? { nickname: randomNickname() });
+      socket.emit('hello', { ...(saved ?? { nickname: randomNickname() }), badge: badgeRef.current });
     };
     socket.on('connect', () => {
       setLinkDown(false);
@@ -513,7 +520,19 @@ export function App() {
             setVoiceMode(mode);
             savePrefs({ ...prefsRef.current });
           }}
-          onNick={(value) => socketRef.current?.emit('set_nickname', { nickname: value })}
+          pieceSet={pieceSet}
+          badge={badge}
+          onPieceSet={(id) => {
+            setPieceSet(id);
+            savePieceSet(id);
+          }}
+          onBadge={(next) => {
+            badgeRef.current = next;
+            setBadge(next);
+            saveBadge(next);
+            socketRef.current?.emit('set_nickname', { nickname, badge: next });
+          }}
+          onNick={(value) => socketRef.current?.emit('set_nickname', { nickname: value, badge: badgeRef.current })}
           onSound={() => {
             const next = !soundOn;
             setSoundOn(next);
@@ -602,6 +621,7 @@ export function App() {
           reactions={reactions}
           soundOn={soundOn}
           theme={boardTheme}
+          pieceSet={pieceSet}
           copied={copied}
           remoteAudioRef={remoteAudioRef}
           onMove={requestMove}
@@ -643,6 +663,10 @@ export function App() {
           onTheme={(id) => {
             setBoardTheme(id);
             saveBoardTheme(id);
+          }}
+          onPieceSet={(id) => {
+            setPieceSet(id);
+            savePieceSet(id);
           }}
           onReport={() => socketRef.current?.emit('report', { note: '' })}
           onBlock={() => socketRef.current?.emit('block')}

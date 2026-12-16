@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Chess } from 'chess.js';
+import { sanitizeBadge, type Badge } from '../shared/flair';
 import { randomNickname, sanitizeNickname } from '../shared/names';
 import { hasPlus } from '../shared/plus';
 import { parseSkill, skillCompatible, type SkillSeek } from '../shared/skill';
@@ -25,6 +26,7 @@ type Session = {
   token: string;
   socketId: string | null;
   nickname: string;
+  badge: Badge;
   connected: boolean;
   blocked: Set<string>;
   skipTimes: number[];
@@ -230,9 +232,12 @@ export class Lobby {
       } else expired = true;
     }
     let replacedSocketId: string | null = null;
-    if (!session) session = this.makeSession(body.nickname);
-    else {
+    if (!session) {
+      session = this.makeSession(body.nickname);
+      if (hasPlus('flair')) session.badge = sanitizeBadge(body.badge, '');
+    } else {
       session.nickname = sanitizeNickname(body.nickname, session.nickname);
+      if (hasPlus('flair')) session.badge = sanitizeBadge(body.badge, session.badge);
       if (session.socketId && session.socketId !== socketId) {
         replacedSocketId = session.socketId;
         this.bySocket.delete(session.socketId);
@@ -253,7 +258,7 @@ export class Lobby {
         session.color = null;
       } else {
         const wasGone = session.color === 'w' ? !game.whiteConnected : !game.blackConnected;
-        game.setNickname(session.id, session.nickname);
+        game.setNickname(session.id, session.nickname, session.badge);
         game.setPresence(session.color, true, this.now());
         if (game.result && !game.endNotified) this.onGameEnded(game);
         else this.send(session.id, 'state', { game: game.view(session.id, this.now()), iceServers: this.iceFor(game.id) });
@@ -622,11 +627,13 @@ export class Lobby {
   setNickname(playerId: string, payload: unknown) {
     const session = this.sessions.get(playerId);
     if (!session) return;
-    const raw = asRecord(payload).nickname ?? payload;
+    const body = asRecord(payload);
+    const raw = body.nickname ?? payload;
     session.nickname = sanitizeNickname(raw, session.nickname);
+    if (hasPlus('flair') && 'badge' in body) session.badge = sanitizeBadge(body.badge, session.badge);
     const game = this.gameOf(playerId);
     if (game) {
-      game.setNickname(session.id, session.nickname);
+      game.setNickname(session.id, session.nickname, session.badge);
       this.pushState(game);
     }
     this.send(session.id, 'nick', { nickname: session.nickname });
@@ -674,6 +681,7 @@ export class Lobby {
       token: crypto.randomBytes(24).toString('base64url'),
       socketId: null,
       nickname: sanitizeNickname(nickname, randomNickname()),
+      badge: '',
       connected: false,
       blocked: new Set(),
       skipTimes: [],
@@ -861,8 +869,8 @@ export class Lobby {
       timeControl: tc,
       initialMs: timeControlMs(tc),
       now: this.now(),
-      white: { id: white.id, nickname: white.nickname, voice: white.prefs.voice },
-      black: { id: black.id, nickname: black.nickname, voice: black.prefs.voice },
+      white: { id: white.id, nickname: white.nickname, voice: white.prefs.voice, badge: white.badge },
+      black: { id: black.id, nickname: black.nickname, voice: black.prefs.voice, badge: black.badge },
     });
     if (mode === 'invite') game.roomCode = a.inviteCode ?? b.inviteCode;
     this.games.set(game.id, game);

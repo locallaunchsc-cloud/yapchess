@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
+import { hasPlus } from '../shared/plus';
 import { BOARD_THEMES, type BoardThemeId } from './board-theme';
+import { PIECE_SETS, type PieceSetId } from './pieces';
 
 type Props = {
   theme: BoardThemeId;
+  pieceSet: PieceSetId;
   soundOn: boolean;
   onTheme: (id: BoardThemeId) => void;
+  onPieceSet: (id: PieceSetId) => void;
   onSound: () => void;
 };
 
-export function Settings({ theme, soundOn, onTheme, onSound }: Props) {
+export function Settings({ theme, pieceSet, soundOn, onTheme, onPieceSet, onSound }: Props) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -64,6 +68,25 @@ export function Settings({ theme, soundOn, onTheme, onSound }: Props) {
               </button>
             ))}
           </div>
+          {hasPlus('flair') ? (
+            <>
+              <p className="settings-label">Pieces</p>
+              <div className="theme-grid" role="group" aria-label="Piece set">
+                {PIECE_SETS.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    className={pieceSet === entry.id ? 'theme on' : 'theme'}
+                    data-testid={`pieces-${entry.id}`}
+                    aria-pressed={pieceSet === entry.id}
+                    onClick={() => onPieceSet(entry.id)}
+                  >
+                    {entry.name}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
           <button type="button" className="texty sound-toggle" data-testid="btn-sound" aria-pressed={soundOn} onClick={onSound}>
             Sounds {soundOn ? 'on' : 'off'}
           </button>

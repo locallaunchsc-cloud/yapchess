@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { BRAND } from '../shared/brand';
+import { BADGES, type Badge } from '../shared/flair';
 import { hasPlus } from '../shared/plus';
 import type { SkillSeek } from '../shared/skill';
 import { TIME_CONTROLS } from '../shared/time';
 import type { LobbyStats, TimeControlId, VoiceMode } from '../shared/types';
 import type { BoardThemeId } from './board-theme';
+import type { PieceSetId } from './pieces';
 import { MiniBoard } from './MiniBoard';
 import { Settings } from './settings';
 
@@ -18,11 +20,15 @@ type Props = {
   voice: VoiceMode;
   soundOn: boolean;
   theme: BoardThemeId;
+  pieceSet: PieceSetId;
+  badge: Badge;
   onTime: (id: TimeControlId) => void;
   onVoice: (mode: VoiceMode) => void;
   onNick: (nickname: string) => void;
   onSound: () => void;
   onTheme: (id: BoardThemeId) => void;
+  onPieceSet: (id: PieceSetId) => void;
+  onBadge: (badge: Badge) => void;
   skill: SkillSeek & { enabled: boolean };
   onSkill: (skill: SkillSeek & { enabled: boolean }) => void;
   onFind: () => void;
@@ -54,7 +60,7 @@ export function Lobby(props: Props) {
             <span>games in progress</span>
           </div>
         </div>
-        <MiniBoard fen={START} className="preview" />
+        <MiniBoard fen={START} className="preview" pieceSet={props.pieceSet} />
       </section>
       <section className="card">
         <label className="field">
@@ -72,6 +78,22 @@ export function Lobby(props: Props) {
             onChange={(event) => setDraft(event.target.value)}
           />
         </label>
+        {hasPlus('flair') ? (
+          <div className="badges" role="group" aria-label="Badge">
+            {BADGES.map((badge) => (
+              <button
+                key={badge || 'none'}
+                type="button"
+                className={props.badge === badge ? 'badge on' : 'badge'}
+                data-testid={`badge-${badge || 'none'}`}
+                aria-pressed={props.badge === badge}
+                onClick={() => props.onBadge(badge)}
+              >
+                {badge || 'None'}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <p className="streak" data-testid="streak">
           Win streak <strong>{props.streak}</strong>
         </p>
@@ -171,7 +193,14 @@ export function Lobby(props: Props) {
           Invite a friend
         </button>
         <div className="fine">
-          <Settings theme={props.theme} soundOn={props.soundOn} onTheme={props.onTheme} onSound={props.onSound} />
+          <Settings
+            theme={props.theme}
+            pieceSet={props.pieceSet}
+            soundOn={props.soundOn}
+            onTheme={props.onTheme}
+            onPieceSet={props.onPieceSet}
+            onSound={props.onSound}
+          />
           <a href={BRAND.handleUrl} target="_blank" rel="noreferrer">
             {BRAND.handle}
           </a>

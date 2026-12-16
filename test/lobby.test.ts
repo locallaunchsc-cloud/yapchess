@@ -395,6 +395,17 @@ describe('matchmaking', () => {
     expect(lobby.invariants()).toEqual([]);
   });
 
+  it('sends a badge with a sanitized nickname', () => {
+    const { lobby, events, white, black } = pair();
+    lobby.setNickname(white.id, { nickname: '  Ada<script> ', badge: '🔥' });
+    lobby.setNickname(white.id, { nickname: 'Ada', badge: '<img>' });
+    const view = eventsOf(events, black.id, 'state').at(-1)?.payload.game as { whiteName?: string; whiteBadge?: string };
+    expect(view.whiteName).toBe('Ada');
+    expect(view.whiteBadge).toBe('🔥');
+    expect(view.whiteName).not.toContain('<');
+    expect(lobby.inspect(black.id)?.whiteId).toBe(white.id);
+  });
+
   it('issues a fresh session when the token is unknown', () => {
     const { lobby } = createTestLobby();
     const first = lobby.hello('s', { nickname: 'Ada' }).session;

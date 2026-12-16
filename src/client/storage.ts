@@ -1,3 +1,4 @@
+import { sanitizeBadge, type Badge } from '../shared/flair';
 import { randomNickname } from '../shared/names';
 import { parseSkill, type SkillSeek } from '../shared/skill';
 import type { TimeControlId, VoiceMode } from '../shared/types';
@@ -9,6 +10,7 @@ const STREAK = 'yapchess-streak';
 const SOUND = 'yapchess-sound';
 const PREFS = 'yapchess-prefs';
 const SKILL = 'yapchess-skill';
+const BADGE = 'yapchess-badge';
 
 export type Identity = { playerId: string; token: string; nickname: string };
 
@@ -109,6 +111,22 @@ export function saveSkill(skill: SkillSetting) {
   const seek = parseSkill(skill);
   const next = seek ? { ...seek, enabled: skill.enabled } : { ...DEFAULT_SKILL, enabled: false };
   localStorage.setItem(SKILL, JSON.stringify(next));
+}
+
+export function loadBadge(): Badge {
+  try {
+    return sanitizeBadge(localStorage.getItem(BADGE) ?? '', '');
+  } catch {
+    return '';
+  }
+}
+
+export function saveBadge(badge: Badge) {
+  try {
+    localStorage.setItem(BADGE, badge);
+  } catch {
+    /* private mode */
+  }
 }
 
 export function joinCodeFromLocation(): string {
