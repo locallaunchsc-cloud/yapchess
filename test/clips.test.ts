@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { clipParts, pickClipMime, readClipUsed } from '../src/client/clips';
+import { clipParts, pickCapturedClip, pickClipMime, readClipUsed } from '../src/client/clips';
 import { ClipAllowance } from '../src/server/clip-allowance';
 import { FREE_CLIPS, LAST_FREE_CLIP, clipButtonLabel, freeClipsLeft } from '../src/shared/clips';
 
@@ -56,3 +56,13 @@ describe('clips', () => {
     expect(parts).toEqual([header, fresh]);
   });
 });
+
+describe('clip capture choice', () => {
+  it('keeps the previous segment when the current one is under 1.5 seconds', () => {
+    expect(pickCapturedClip('short', 400, 'full', 30_000)).toBe('full');
+    expect(pickCapturedClip('long', 8_000, 'full', 30_000)).toBe('long');
+    expect(pickCapturedClip('short', 400, null, 0)).toBe('short');
+    expect(pickCapturedClip(null, 400, 'full', 30_000)).toBe('full');
+  });
+});
+

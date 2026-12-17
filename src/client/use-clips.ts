@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BoardThemeId } from './board-theme';
 import type { PieceSetId } from './pieces';
-import { clipsCapability, paintClip } from './clips';
+import { clipsCapability, paintClip, pickCapturedClip, preloadClipPieces } from './clips';
 
 type Input = {
   local: MediaStream | null;
@@ -34,6 +34,7 @@ export function useClipRecorder(active: boolean, input: Input) {
   const chunks = useRef<Blob[]>([]);
   const startedAt = useRef(0);
   const previous = useRef<ClipFile | null>(null);
+  const previousAge = useRef(0);
   const stopRecording = useRef<(() => Promise<ClipFile | null>) | null>(null);
 
   useEffect(() => {
@@ -45,6 +46,14 @@ export function useClipRecorder(active: boolean, input: Input) {
     const canvas = document.createElement('canvas');
     const audio = new AudioContext();
     const dest = audio.createMediaStreamDestination();
+    // A context made before any tap can start suspended, which records silence.
+    const resumeAudio = () => {
+      if (audio.state === 'suspended') void audio.resume().catch(() => undefined);
+    };
+    resumeAudio();
+    window.addEventListener('pointerdown', resumeAudio, true);
+    window.addEventListener('touchend', resumeAudio, true);
+    window.addEventListener('keydown', resumeAudio, true);
     const connected = new Set<string>();
     let rec: MediaRecorder | null = null;
     let raf = 0;
@@ -95,8 +104,9 @@ export function useClipRecorder(active: boolean, input: Input) {
     const begin = () => {
       paint(performance.now());
       const video = canvas.captureStream(12);
-      const hasVoice = liveAudio(draw.current.local).length + liveAudio(draw.current.remote).length > 0;
-      const tracks = hasVoice ? [...video.getVideoTracks(), ...dest.stream.getAudioTracks()] : [...video.getVideoTracks()];
+      // Always keep the mixed audio track. Voice can join after this segment starts.
+      resumeAudio();
+      const tracks = [...video.getVideoTracks(), ...dest.stream.getAudioTracks()];
       const next = new MediaRecorder(new MediaStream(tracks), { mimeType: format.mime });
       chunks.current = [];
       startedAt.current = Date.now();
@@ -133,9 +143,14 @@ export function useClipRecorder(active: boolean, input: Input) {
     stopRecording.current = () => {
       const age = Date.now() - startedAt.current;
       const prior = previous.current;
+      const priorAge = previousAge.current;
       return finishCurrent().then((file) => {
         rec?.stream.getVideoTracks().forEach((track) => track.stop());
-        if (file) previous.current = file;
+        const chosen = pickCapturedClip(file, age, prior, priorAge);
+        if (chosen === file && file) {
+          previous.current = file;
+          previousAge.current = age;
+        }
         if (!closed) {
           try {
             begin();
@@ -144,11 +159,13 @@ export function useClipRecorder(active: boolean, input: Input) {
             setReady(false);
           }
         }
-        if (file && age >= 1500) return file;
-        return file ?? prior;
+        return chosen;
       });
     };
 
+    let teardown: (() => void) | null = null;
+    const start = () => {
+    if (closed) return;
     paint(performance.now());
     raf = requestAnimationFrame(function loop(now: number) {
       paint(now);
@@ -168,16 +185,25 @@ export function useClipRecorder(active: boolean, input: Input) {
       void stopRecording.current?.();
     }, ROTATE_MS);
 
-    return () => {
+    teardown = () => {
       closed = true;
       cancelAnimationFrame(raf);
       window.clearInterval(rotateTimer);
       stopRecording.current = null;
       if (rec && rec.state !== 'inactive') rec.stop();
       rec?.stream.getTracks().forEach((track) => track.stop());
+      window.removeEventListener('pointerdown', resumeAudio, true);
+      window.removeEventListener('touchend', resumeAudio, true);
+      window.removeEventListener('keydown', resumeAudio, true);
       void audio.close();
       recorder.current = null;
       setReady(false);
+    };
+    };
+    void preloadClipPieces(draw.current.pieceSet).then(start, start);
+    return () => {
+      closed = true;
+      teardown?.();
     };
   }, [active]);
 

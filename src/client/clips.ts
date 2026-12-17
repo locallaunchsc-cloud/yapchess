@@ -50,6 +50,40 @@ type PieceImages = Map<string, HTMLImageElement>;
 const pieceImages: PieceImages = new Map();
 
 /** Load the board's own piece drawings into images the canvas can paint. */
+/** Decode every piece drawing for a set so the first clip frames are not letter discs. */
+export function preloadClipPieces(set: PieceSetId = DEFAULT_PIECE_SET): Promise<void> {
+  if (typeof Image === 'undefined') return Promise.resolve();
+  const jobs: Promise<unknown>[] = [];
+  for (const color of ['w', 'b'] as const) {
+    for (const type of ['k', 'q', 'r', 'b', 'n', 'p']) {
+      pieceImage(color, type, set);
+      const img = pieceImages.get(set + color + type);
+      if (!img || (img.complete && img.naturalWidth > 0)) continue;
+      jobs.push(
+        typeof img.decode === 'function'
+          ? img.decode().catch(() => undefined)
+          : new Promise((resolve) => {
+              img.addEventListener('load', () => resolve(undefined), { once: true });
+              img.addEventListener('error', () => resolve(undefined), { once: true });
+            }),
+      );
+    }
+  }
+  return Promise.all(jobs).then(() => undefined);
+}
+
+/** Prefer the previous segment when the one just stopped is under 1.5s and the previous one is longer. */
+export function pickCapturedClip<T>(
+  current: T | null,
+  currentAgeMs: number,
+  prior: T | null,
+  priorAgeMs: number,
+): T | null {
+  if (current && currentAgeMs >= 1500) return current;
+  if (prior && (!current || priorAgeMs >= currentAgeMs)) return prior;
+  return current ?? prior;
+}
+
 function pieceImage(color: string, type: string, set: PieceSetId): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
   const key = `${set}${color}${type}`;

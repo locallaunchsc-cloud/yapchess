@@ -47,7 +47,8 @@ export function ClipsPanel(props: Props) {
   useEffect(() => {
     if (props.yourClips) setClipsOn(true);
   }, [props.yourClips]);
-  const clips = useClipRecorder(clipsOn && (props.entitled || (props.freeLeft ?? 0) > 0), {
+  // Buffer locally for the whole game so the first Clip it tap already has the last 30 seconds.
+  const clips = useClipRecorder(props.entitled || props.freeLeft == null || props.freeLeft > 0, {
     local: props.localStream,
     remote: props.remoteStream,
     fen: props.fen,
@@ -93,7 +94,6 @@ export function ClipsPanel(props: Props) {
     }
     if (!props.entitled) confirmNeedsCount.current = true;
     setConfirm({ message: 'clip.saving', file: null, actions: true, count: !props.entitled });
-    if (justArmed) await new Promise((resolve) => window.setTimeout(resolve, 900));
     const file = await clips.capture();
     if (file) {
       setConfirm({ message: 'clip.ready', file, actions: true, count: false });
