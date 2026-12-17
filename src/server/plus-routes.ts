@@ -1,7 +1,7 @@
 import express from 'express';
 import { normalizeCreatorCode } from '../shared/creator';
 import { LANG_STORAGE_KEY, localeFromHints, readCookie, tLocale, type Locale, type MessageKey } from '../shared/i18n';
-import { PLUS_PRICE_LABEL, type PlusStatus } from '../shared/plus';
+import { parsePlusPlan, PLUS_PRICE_LABEL, type PlusStatus } from '../shared/plus';
 import type { PlusBilling } from './billing';
 import type { AppConfig } from './config';
 import type { Logger } from './logger';
@@ -52,12 +52,8 @@ export function mountPlusRoutes(
       return;
     }
     const claim = readPlusCookie(req.headers.cookie, billing.signingSecret);
-    if (!claim) {
-      res.json(billing.anonymousStatus());
-      return;
-    }
     try {
-      res.json(await billing.status(claim));
+      res.json(await billing.offerInfo(claim));
     } catch (error) {
       log.warn('plus_status', { code: stripeCode(error) });
       res.json(billing.anonymousStatus());
@@ -77,8 +73,9 @@ export function mountPlusRoutes(
     }
     const claim = readPlusCookie(req.headers.cookie, billing.signingSecret);
     const ref = normalizeCreatorCode(cookieValue(req.headers.cookie, 'yapchess-ref'));
+    const plan = parsePlusPlan(typeof req.body?.plan === 'string' ? req.body.plan : 'monthly');
     try {
-      const started = await billing.beginCheckout(claim, ref, originOf(req, config));
+      const started = await billing.beginCheckout(claim, ref, originOf(req, config), plan);
       res.setHeader('Set-Cookie', plusCookieHeader(started.claim, billing.signingSecret, secure(req, config)));
       res.redirect(303, started.url);
     } catch (error) {

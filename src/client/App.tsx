@@ -4,7 +4,7 @@ import type { Badge } from '../shared/flair';
 import { randomNickname } from '../shared/names';
 import { FREE_CLIPS } from '../shared/clips';
 import { hasMessageKey, t, type MessageKey } from '../shared/i18n';
-import { PLUS_PRICE_LABEL, type PlusStatus } from '../shared/plus';
+import { PLUS_PRICE_LABEL, type PlusStatus, type PlusStyle } from '../shared/plus';
 import { parseSkill, type SkillSeek } from '../shared/skill';
 import { soundFor } from '../shared/sounds';
 import { nextStreak } from '../shared/streak';
@@ -49,6 +49,10 @@ import {
   captureFounderLink,
   loadClipMark,
   saveClipMark,
+  loadPlusStyle,
+  savePlusStyle,
+  plusNudgeDue,
+  markPlusNudge,
   patchNickname,
   saveAck,
   saveCountedVisit,
@@ -103,6 +107,9 @@ export function App() {
   const [founder, setFounder] = useState(false);
   const founderRef = useRef(false);
   const [clipMark, setClipMark] = useState(() => loadClipMark());
+  const [plusStyle, setPlusStyle] = useState<PlusStyle>(() => loadPlusStyle());
+  const plusStyleRef = useRef(plusStyle);
+  plusStyleRef.current = plusStyle;
   const clipMarkRef = useRef(clipMark);
   clipMarkRef.current = clipMark;
   const [timeControl, setTimeControl] = useState<TimeControlId>(initialPrefs.timeControl);
@@ -165,6 +172,15 @@ export function App() {
   const prefsRef = useRef({ timeControl: initialPrefs.timeControl, voice: initialPrefs.voice });
   const skillRef = useRef(skill);
   const plusRef = useRef(plus);
+  const upgradeOpenRef = useRef(false);
+  upgradeOpenRef.current = upgrade !== null;
+  // Soft Plus nudge after a good moment (a win or a saved clip), at most once a day.
+  const nudgeRef = useRef((_reason: MessageKey) => {});
+  nudgeRef.current = (reason: MessageKey) => {
+    if (plusRef.current.entitled || founderRef.current || upgradeOpenRef.current || !plusNudgeDue()) return;
+    markPlusNudge();
+    setUpgrade(reason);
+  };
   plusRef.current = plus;
   const badgeRef = useRef(badge);
   const mutedRef = useRef(false);
@@ -267,6 +283,7 @@ export function App() {
     winsRef.current = counted.wins;
     setWins(counted.wins);
     setWinResult({ gameId: next.id, wins: counted.wins, before: counted.before, won: true });
+    nudgeRef.current('plus.nudgeWin');
     socketRef.current?.emit('set_wins', { wins: counted.wins });
   }
 
@@ -470,6 +487,8 @@ export function App() {
       socket.emit('hello', {
         ...(saved ?? { nickname: randomNickname() }),
         badge: badgeRef.current,
+        plusColor: plusStyleRef.current.color,
+        plusFrame: plusStyleRef.current.frame,
         clipsUsed: anon ? loadClipUsed(anon) : 0,
         profileId: localProfile.current.playerId,
         ...(localProfile.current.friendCode ? { friendCode: localProfile.current.friendCode } : {}),
@@ -1096,6 +1115,8 @@ export function App() {
           winResult={winResult}
           founder={founder}
           clipMark={plus.entitled ? clipMark : ''}
+          plusSupporter={plus.entitled}
+          onClipSaved={() => nudgeRef.current('plus.nudgeClip')}
           voiceLabel={voiceLabel(voicePhase, game)}
           needsTap={needsTap}
           muted={muted}
@@ -1185,6 +1206,7 @@ export function App() {
             const left = Math.max(0, FREE_CLIPS - used);
             setFreeClipsLeft(left);
             if (left === 0) setToast(t('toast.lastClip'));
+            if (left === 0 && !plusRef.current.entitled && !founderRef.current) window.setTimeout(() => setUpgrade((current) => current ?? 'plus.clips'), 1200);
             const socket = socketRef.current;
             if (!socket) return;
             socket.timeout(2000).emit('clip_used', {}, (err: unknown, body?: { freeClipsLeft?: number | null }) => {
@@ -1206,6 +1228,12 @@ export function App() {
             onClipMark={(value) => {
               setClipMark(value);
               saveClipMark(value);
+            }}
+            style={plusStyle}
+            onStyle={(next) => {
+              setPlusStyle(next);
+              savePlusStyle(next);
+              socketRef.current?.emit('set_plus_style', { plusColor: next.color, plusFrame: next.frame });
             }}
             onClose={() => setUpgrade(null)}
           />

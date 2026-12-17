@@ -1,11 +1,23 @@
 import crypto from 'node:crypto';
 import { checkoutMetadata } from '../shared/creator';
-import { isEntitlementId, PLUS_PRICE_LABEL, type PlusStatus } from '../shared/plus';
+import {
+  FOUNDING_MEMBER_LIMIT,
+  isEntitlementId,
+  LIFETIME_LIMIT,
+  parsePlusPlan,
+  PLUS_PRICE_LABEL,
+  PLUS_TRIAL_DAYS,
+  type PlusPlan,
+  type PlusStatus,
+} from '../shared/plus';
 import type { PlusClaim } from './plus-cookie';
 import type { Charge, Cust, StripeGateway, Sub } from './stripe-gateway';
 
 const CACHE_MS = 20_000;
 const NOT_ACTIVE = 'That code is not an active YapChess+ subscription.';
+const COUNT_CACHE_MS = 60_000;
+export const YEARLY_LOOKUP_KEY = 'yapchess_plus_yearly';
+export const LIFETIME_LOOKUP_KEY = 'yapchess_plus_lifetime';
 
 export type CheckoutStart = {
   url: string;
@@ -33,6 +45,9 @@ export class PlusBilling {
   private readonly tails = new Map<string, Promise<unknown>>();
   private listener: Listener = () => {};
   private portalConfigId: string | null = null;
+  private planPrices: { yearly: string | null; lifetime: string | null } | null = null;
+  private planPricesAt = 0;
+  private counts = new Map<string, { at: number; count: number }>();
 
   constructor(
     private readonly gateway: StripeGateway,
@@ -60,15 +75,79 @@ export class PlusBilling {
       restoreCode: null,
       cancelAtPeriodEnd: false,
       currentPeriodEnd: null,
+      founding: false,
+      lifetime: false,
+      trialing: false,
+      trialEligible: true,
     };
   }
 
-  async beginCheckout(claim: PlusClaim | null, ref: string | null, origin: string): Promise<CheckoutStart> {
+  /** Public offer info for a browser that is not Plus: which plans are open and trial eligibility. */
+  async offerInfo(claim: PlusClaim | null): Promise<PlusStatus> {
+    const base = claim ? await this.status(claim) : this.anonymousStatus();
+    const prices = await this.prices();
+    const lifetimeSold = prices.lifetime ? await this.countMeta('plus_lifetime', '1') : LIFETIME_LIMIT;
+    const lifetimeLeft = Math.max(0, LIFETIME_LIMIT - lifetimeSold);
+    let trialEligible = true;
+    if (claim?.customerId || (claim && base.entitled)) {
+      try {
+        const customer = claim ? await this.customerFor(claim) : null;
+        if (customer && !customer.deleted) {
+          trialEligible = customer.metadata.trial_used !== '1' && (await this.gateway.listSubscriptions(customer.id)).length === 0;
+        }
+      } catch {
+        trialEligible = true;
+      }
+    }
+    return {
+      ...base,
+      trialEligible: !base.entitled && trialEligible,
+      plans: { monthly: true, yearly: Boolean(prices.yearly), lifetime: Boolean(prices.lifetime) && lifetimeLeft > 0 },
+      lifetimeLeft: prices.lifetime ? lifetimeLeft : null,
+    };
+  }
+
+  private async prices(): Promise<{ yearly: string | null; lifetime: string | null }> {
+    if (this.planPrices && this.now() - this.planPricesAt < 10 * 60_000) return this.planPrices;
+    const find = this.gateway.findPriceByLookupKey?.bind(this.gateway);
+    if (!find) return { yearly: null, lifetime: null };
+    try {
+      const [yearly, lifetime] = await Promise.all([find(YEARLY_LOOKUP_KEY), find(LIFETIME_LOOKUP_KEY)]);
+      this.planPrices = { yearly, lifetime };
+      this.planPricesAt = this.now();
+    } catch {
+      this.planPrices = this.planPrices ?? { yearly: null, lifetime: null };
+    }
+    return this.planPrices;
+  }
+
+  private async countMeta(key: string, value: string): Promise<number> {
+    const cached = this.counts.get(key);
+    if (cached && this.now() - cached.at < COUNT_CACHE_MS) return cached.count;
+    const counter = this.gateway.countCustomersByMetadata?.bind(this.gateway);
+    if (!counter) return 0;
+    try {
+      const count = await counter(key, value);
+      this.counts.set(key, { at: this.now(), count });
+      return count;
+    } catch {
+      return cached?.count ?? 0;
+    }
+  }
+
+  async beginCheckout(
+    claim: PlusClaim | null,
+    ref: string | null,
+    origin: string,
+    requestedPlan: PlusPlan = 'monthly',
+  ): Promise<CheckoutStart> {
     const entitlementId = claim?.entitlementId ?? crypto.randomBytes(16).toString('base64url');
     const prior = claim?.checkoutSessionId;
+    let plan: PlusPlan = requestedPlan;
     if (prior) {
       const existing = await this.gateway.retrieveCheckoutSession(prior);
-      if (existing.clientReferenceId === entitlementId && existing.status === 'open' && existing.url) {
+      const samePlan = parsePlusPlan(existing.metadata.plan) === plan || !existing.metadata.plan && plan === 'monthly' && existing.mode !== 'payment';
+      if (existing.clientReferenceId === entitlementId && existing.status === 'open' && existing.url && samePlan) {
         return { url: existing.url, claim: { entitlementId, customerId: claim?.customerId, checkoutSessionId: existing.id } };
       }
       if (existing.clientReferenceId === entitlementId && existing.status === 'complete') {
@@ -81,18 +160,41 @@ export class PlusBilling {
         }
       }
     }
+    const prices = await this.prices();
+    if (plan === 'yearly' && !prices.yearly) plan = 'monthly';
+    if (plan === 'lifetime') {
+      const sold = prices.lifetime ? await this.countMeta('plus_lifetime', '1') : LIFETIME_LIMIT;
+      if (!prices.lifetime || sold >= LIFETIME_LIMIT) plan = 'monthly';
+    }
+    const priceId = plan === 'yearly' ? prices.yearly! : plan === 'lifetime' ? prices.lifetime! : this.priceId;
+    let trialDays = 0;
+    if (plan !== 'lifetime') {
+      trialDays = PLUS_TRIAL_DAYS;
+      const customerId = claim?.customerId;
+      if (customerId) {
+        try {
+          const customer = await this.gateway.retrieveCustomer(customerId);
+          const subs = customer.deleted ? [] : await this.gateway.listSubscriptions(customer.id);
+          if (customer.deleted || customer.metadata.trial_used === '1' || subs.length > 0) trialDays = 0;
+        } catch {
+          trialDays = 0;
+        }
+      }
+    }
     const code = ref && this.creators.has(ref) ? ref : null;
-    const metadata = { entitlement_id: entitlementId, ...checkoutMetadata(code, this.commissionRate) };
+    const metadata = { entitlement_id: entitlementId, plan, ...checkoutMetadata(code, this.commissionRate) };
     const session = await this.gateway.createCheckoutSession(
       {
-        priceId: this.priceId,
+        priceId,
+        mode: plan === 'lifetime' ? 'payment' : 'subscription',
+        ...(trialDays ? { trialDays } : {}),
         successUrl: `${origin}/plus/success?session_id={CHECKOUT_SESSION_ID}`,
         cancelUrl: `${origin}/?plus=closed`,
         clientReferenceId: entitlementId,
         description: `YapChess+ restore code ${entitlementId}`,
         metadata,
       },
-      `yap-co-${entitlementId}-${code ?? 'none'}-${prior ?? 'first'}`,
+      `yap-co-${entitlementId}-${code ?? 'none'}-${prior ?? 'first'}-${plan}-${trialDays}`,
     );
     if (!session.url) throw new Error('checkout_url_missing');
     return {
@@ -105,6 +207,22 @@ export class PlusBilling {
     const session = await this.gateway.retrieveCheckoutSession(sessionId);
     if (session.clientReferenceId !== claim.entitlementId) return { kind: 'mismatch' };
     if (session.metadata.entitlement_id && session.metadata.entitlement_id !== claim.entitlementId) return { kind: 'mismatch' };
+    if (isLifetimeSession(session)) {
+      if (!session.customerId || session.paymentStatus !== 'paid') {
+        return session.status === 'open' || session.paymentStatus === 'unpaid'
+          ? { kind: 'processing', claim, status: this.anonymousStatus() }
+          : { kind: 'unpaid' };
+      }
+      try {
+        const status = await this.provisionLifetime(session.customerId, claim.entitlementId, session.metadata, session.amountTotal ?? 0, session.id);
+        const next: PlusClaim = { entitlementId: claim.entitlementId, customerId: session.customerId, checkoutSessionId: session.id };
+        if (!status.entitled) return { kind: 'processing', claim: next, status };
+        return { kind: 'entitled', claim: next, status };
+      } catch (error) {
+        if (error instanceof EntitlementMismatch) return { kind: 'mismatch' };
+        throw error;
+      }
+    }
     if (!session.customerId || !session.subscriptionId) {
       return session.paymentStatus === 'unpaid' || session.status === 'open' ? { kind: 'processing', claim, status: this.anonymousStatus() } : { kind: 'unpaid' };
     }
@@ -129,8 +247,11 @@ export class PlusBilling {
     }
     const subs = await this.gateway.listSubscriptions(customer.id);
     const sub = pickSub(subs);
-    if (!sub) return this.remember(claim.entitlementId, this.anonymousStatus());
-    return this.remember(claim.entitlementId, this.judge(customer, sub, claim.entitlementId));
+    if (!sub) return this.remember(claim.entitlementId, this.judgeLifetime(customer, claim.entitlementId));
+    const judged = this.judge(customer, sub, claim.entitlementId);
+    if (judged.entitled) return this.remember(claim.entitlementId, judged);
+    const life = this.judgeLifetime(customer, claim.entitlementId);
+    return this.remember(claim.entitlementId, life.entitled ? life : judged);
   }
 
   async restore(code: string): Promise<{ ok: true; claim: PlusClaim; status: PlusStatus } | { ok: false; message: string }> {
@@ -138,8 +259,11 @@ export class PlusBilling {
     const customer = await this.gateway.searchCustomerByEntitlement(code);
     if (!customer || customer.deleted || customer.metadata.entitlement_id !== code) return { ok: false, message: NOT_ACTIVE };
     const sub = pickSub(await this.gateway.listSubscriptions(customer.id));
-    if (!sub) return { ok: false, message: NOT_ACTIVE };
-    const status = this.judge(customer, sub, code);
+    let status = sub ? this.judge(customer, sub, code) : this.judgeLifetime(customer, code);
+    if (!status.entitled) {
+      const life = this.judgeLifetime(customer, code);
+      if (life.entitled) status = life;
+    }
     if (!status.entitled) return { ok: false, message: NOT_ACTIVE };
     this.remember(code, status);
     return { ok: true, claim: { entitlementId: code, customerId: customer.id }, status };
@@ -193,6 +317,17 @@ export class PlusBilling {
     const session = await this.gateway.retrieveCheckoutSession(sessionId);
     const entitlementId = session.clientReferenceId;
     if (!entitlementId || !isEntitlementId(entitlementId)) return { status: 'retry' };
+    if (isLifetimeSession(session)) {
+      if (!session.customerId) return session.paymentStatus === 'unpaid' ? { status: 'ok' } : { status: 'retry' };
+      if (session.paymentStatus !== 'paid') return { status: 'ok' };
+      try {
+        await this.provisionLifetime(session.customerId, entitlementId, session.metadata, session.amountTotal ?? 0, session.id);
+      } catch (error) {
+        if (error instanceof EntitlementMismatch) return { status: 'ok' };
+        throw error;
+      }
+      return { status: 'ok' };
+    }
     if (!session.customerId || !session.subscriptionId) {
       return session.paymentStatus === 'unpaid' ? { status: 'ok' } : { status: 'retry' };
     }
@@ -281,9 +416,9 @@ export class PlusBilling {
       if (customer.deleted) throw new EntitlementMismatch();
       if (customer.metadata.entitlement_id && customer.metadata.entitlement_id !== entitlementId) throw new EntitlementMismatch();
       if (sub.metadata.entitlement_id && sub.metadata.entitlement_id !== entitlementId) throw new EntitlementMismatch();
-      const nextMeta = attribution(metadata, entitlementId);
+      const nextMeta = { ...attribution(metadata, entitlementId), ...(await this.foundingPatch(customer)), trial_used: '1' };
       let nextCustomer = customer;
-      if (customer.metadata.entitlement_id !== entitlementId) {
+      if (customer.metadata.entitlement_id !== entitlementId || !customer.metadata.founding_member) {
         nextCustomer = await this.gateway.updateCustomer(customer.id, { ...customer.metadata, ...nextMeta });
       }
       const description = `YapChess+ restore code ${entitlementId}`;
@@ -318,7 +453,8 @@ export class PlusBilling {
 
   private judge(customer: Cust, sub: Sub, entitlementId: string): PlusStatus {
     const revoked = customer.metadata.access_revoked === '1' || sub.metadata.access_revoked === '1';
-    const entitled = sub.status === 'active' && !revoked && customer.metadata.entitlement_id === entitlementId;
+    const entitled =
+      (sub.status === 'active' || sub.status === 'trialing') && !revoked && customer.metadata.entitlement_id === entitlementId;
     return {
       entitled,
       checkout: true,
@@ -326,7 +462,69 @@ export class PlusBilling {
       restoreCode: entitled ? entitlementId : null,
       cancelAtPeriodEnd: entitled && sub.cancelAtPeriodEnd,
       currentPeriodEnd: entitled ? sub.periodEnd : null,
+      founding: entitled && customer.metadata.founding_member === '1',
+      lifetime: false,
+      trialing: entitled && sub.status === 'trialing',
     };
+  }
+
+  private judgeLifetime(customer: Cust, entitlementId: string): PlusStatus {
+    const entitled =
+      customer.metadata.plus_lifetime === '1' &&
+      customer.metadata.access_revoked !== '1' &&
+      customer.metadata.entitlement_id === entitlementId;
+    return {
+      ...this.anonymousStatus(),
+      entitled,
+      restoreCode: entitled ? entitlementId : null,
+      founding: entitled,
+      lifetime: entitled,
+    };
+  }
+
+  private async provisionLifetime(
+    customerId: string,
+    entitlementId: string,
+    metadata: Record<string, string>,
+    amountTotal: number,
+    sessionId: string,
+  ): Promise<PlusStatus> {
+    return this.exclusive(`life:${customerId}`, async () => {
+      const customer = await this.gateway.retrieveCustomer(customerId);
+      if (customer.deleted) throw new EntitlementMismatch();
+      if (customer.metadata.entitlement_id && customer.metadata.entitlement_id !== entitlementId) throw new EntitlementMismatch();
+      let next = customer;
+      if (customer.metadata.plus_lifetime !== '1' || customer.metadata.entitlement_id !== entitlementId) {
+        next = await this.gateway.updateCustomer(customer.id, {
+          ...customer.metadata,
+          ...attribution(metadata, entitlementId),
+          plus_lifetime: '1',
+          founding_member: '1',
+          plus_plan: 'lifetime',
+        });
+        this.counts.delete('plus_lifetime');
+        this.counts.delete('founding_member');
+      }
+      const ref = next.metadata.ref ?? metadata.ref;
+      if (ref && this.creators.has(ref) && next.metadata.lifetime_credited !== sessionId && amountTotal > 0) {
+        next = await this.gateway.updateCustomer(next.id, { ...next.metadata, lifetime_credited: sessionId });
+        this.creators.noteCheckout(ref, amountTotal);
+      }
+      const status = this.judgeLifetime(next, entitlementId);
+      this.cache.set(entitlementId, { at: this.now(), status });
+      this.listener(entitlementId, status.entitled);
+      return status;
+    });
+  }
+
+  /** Marks an early buyer as a Founding Member, within the first-batch limit. */
+  private async foundingPatch(customer: Cust): Promise<Record<string, string>> {
+    if (customer.metadata.founding_member === '1') return {};
+    if (customer.metadata.founding_member === '0') return {};
+    const count = await this.countMeta('founding_member', '1');
+    if (count >= FOUNDING_MEMBER_LIMIT) return { founding_member: '0' };
+    this.counts.delete('founding_member');
+    return { founding_member: '1' };
   }
 
   private remember(entitlementId: string, status: PlusStatus): PlusStatus {
@@ -343,6 +541,10 @@ export class PlusBilling {
 }
 
 class EntitlementMismatch extends Error {}
+
+function isLifetimeSession(session: { mode?: string | null; metadata: Record<string, string>; subscriptionId: string | null }): boolean {
+  return session.mode === 'payment' || (session.metadata.plan === 'lifetime' && !session.subscriptionId);
+}
 
 function pickSub(subs: Sub[]): Sub | null {
   return subs.find((sub) => sub.status === 'active') ?? subs.find((sub) => sub.status === 'past_due') ?? subs[0] ?? null;

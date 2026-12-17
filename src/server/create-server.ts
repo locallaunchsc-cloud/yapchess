@@ -442,6 +442,7 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, config: AppConfig, b
     socket.on('report', (payload: unknown) => guard(() => lobby.report(playerId as string, payload)));
     socket.on('reaction', (payload: unknown) => guard(() => lobby.reaction(playerId as string, payload)));
     socket.on('set_nickname', (payload: unknown) => guard(() => lobby.setNickname(playerId as string, payload)));
+    socket.on('set_plus_style', (payload: unknown) => guard(() => lobby.setPlusStyle(playerId as string, payload)));
     socket.on('set_wins', (payload: unknown) => guard(() => lobby.setWins(playerId as string, payload)));
     socket.on('feature_used', (payload: unknown) => guard(() => lobby.featureUsed(playerId as string, payload)));
     socket.on('clips', (payload: unknown) => guard(() => lobby.setClips(playerId as string, payload)));
@@ -495,7 +496,7 @@ async function plusAccess(
   cookie: string | undefined,
   config: AppConfig,
   billing: PlusBilling | null,
-): Promise<{ plus: boolean; entitlementId: string | null }> {
+): Promise<{ plus: boolean; entitlementId: string | null; founding?: boolean }> {
   if (config.plusOpen) return { plus: true, entitlementId: null };
   if (!billing) return { plus: false, entitlementId: null };
   const claim = readPlusCookie(cookie, billing.signingSecret);
@@ -506,7 +507,7 @@ async function plusAccess(
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000)),
     ]);
     if (!status) return { plus: false, entitlementId: claim.entitlementId };
-    return { plus: status.entitled, entitlementId: claim.entitlementId };
+    return { plus: status.entitled, entitlementId: claim.entitlementId, founding: status.entitled && status.founding === true };
   } catch {
     return { plus: false, entitlementId: claim.entitlementId };
   }

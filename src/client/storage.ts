@@ -1,4 +1,5 @@
 import { sanitizeBadge, type Badge } from '../shared/flair';
+import { decodePlusStyle, encodePlusStyle, type PlusStyle } from '../shared/plus';
 import { randomNickname } from '../shared/names';
 import { parseSkill, type SkillSeek } from '../shared/skill';
 import type { TimeControlId, VoiceMode } from '../shared/types';
@@ -296,6 +297,43 @@ export function loadClipMark(): string {
 export function saveClipMark(value: string) {
   try {
     localStorage.setItem(CLIP_MARK, cleanClipMark(value));
+  } catch {
+    /* private mode */
+  }
+}
+
+const PLUS_STYLE = 'yapchess-plus-style';
+const PLUS_NUDGE = 'yapchess-plus-nudge';
+
+export function loadPlusStyle(): PlusStyle {
+  try {
+    return decodePlusStyle(localStorage.getItem(PLUS_STYLE) ?? '');
+  } catch {
+    return { color: '', frame: '' };
+  }
+}
+
+export function savePlusStyle(style: PlusStyle) {
+  try {
+    localStorage.setItem(PLUS_STYLE, encodePlusStyle(style));
+  } catch {
+    /* private mode */
+  }
+}
+
+/** Soft Plus nudges (after a win or a clip) show at most once per day on this browser. */
+export function plusNudgeDue(now = Date.now()): boolean {
+  try {
+    const last = Number(localStorage.getItem(PLUS_NUDGE) ?? '0');
+    return !Number.isFinite(last) || now - last > 24 * 60 * 60_000;
+  } catch {
+    return false;
+  }
+}
+
+export function markPlusNudge(now = Date.now()) {
+  try {
+    localStorage.setItem(PLUS_NUDGE, String(now));
   } catch {
     /* private mode */
   }

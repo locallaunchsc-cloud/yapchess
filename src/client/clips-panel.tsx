@@ -22,6 +22,7 @@ type Props = {
   blackName: string;
   pieceSet: PieceSetId;
   clipMark?: string;
+  supporter?: boolean;
   whiteRank?: string;
   blackRank?: string;
   localStream: MediaStream | null;
@@ -30,6 +31,7 @@ type Props = {
   onFeature: (feature: 'clips' | 'review') => void;
   onFreeClip: () => void;
   onPlus: (reason: MessageKey) => void;
+  onClipSaved?: () => void;
 };
 
 export function ClipsPanel(props: Props) {
@@ -55,6 +57,7 @@ export function ClipsPanel(props: Props) {
     blackName: props.blackName,
     pieceSet: props.pieceSet,
     clipMark: props.clipMark,
+    supporter: props.supporter,
     whiteRank: props.whiteRank,
     blackRank: props.blackRank,
   });
@@ -68,6 +71,7 @@ export function ClipsPanel(props: Props) {
     if (!file || props.entitled || !confirmNeedsCount.current) return file;
     confirmNeedsCount.current = false;
     props.onFreeClip();
+    props.onClipSaved?.();
     return file;
   }
 

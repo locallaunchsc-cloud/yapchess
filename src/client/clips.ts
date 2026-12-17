@@ -87,6 +87,8 @@ export type ClipPaintInput = {
   pieceSet?: PieceSetId;
   /** Plus custom watermark name. Empty keeps the default watermark. */
   clipMark?: string;
+  /** Plus clip: add the HoodChess supporter mark to the watermark. */
+  supporter?: boolean;
   whiteRank?: string;
   blackRank?: string;
 };
@@ -175,7 +177,14 @@ export function paintClip(canvas: HTMLCanvasElement, input: ClipPaintInput) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const custom = (input.clipMark ?? '').trim();
-  const mark = custom ? `${custom} · YapChess · ${input.host}` : `YapChess · ${input.host}`;
+  // Plus clips carry the HoodChess supporter mark.
+  const mark = input.supporter
+    ? custom
+      ? `${custom} · HoodChess supporter · YapChess · ${input.host}`
+      : `HoodChess supporter · YapChess · ${input.host}`
+    : custom
+      ? `${custom} · YapChess · ${input.host}`
+      : `YapChess · ${input.host}`;
   fitText(ctx, mark, W - BOARD_MARGIN * 2, 600, 44);
   ctx.fillText(mark, W / 2, watermarkY);
 }

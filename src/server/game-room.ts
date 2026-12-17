@@ -4,7 +4,7 @@ import { canPossiblyCheckmate } from './material';
 
 const PROMOTIONS = new Set(['q', 'r', 'b', 'n']);
 
-export type Slot = { id: string; nickname: string; voice: VoiceMode; badge?: string; rank?: string; plus?: boolean };
+export type Slot = { id: string; nickname: string; voice: VoiceMode; badge?: string; rank?: string; plus?: boolean; founding?: boolean; style?: string };
 
 export class GameRoom {
   readonly id: string;
@@ -22,6 +22,10 @@ export class GameRoom {
   blackRank = '';
   whitePlus = false;
   blackPlus = false;
+  whiteFounding = false;
+  blackFounding = false;
+  whiteStyle = '';
+  blackStyle = '';
   whiteVoice: VoiceMode;
   blackVoice: VoiceMode;
   whiteMs: number;
@@ -83,6 +87,10 @@ export class GameRoom {
     this.blackRank = opts.black.rank ?? '';
     this.whitePlus = opts.white.plus === true;
     this.blackPlus = opts.black.plus === true;
+    this.whiteFounding = opts.white.plus === true && opts.white.founding === true;
+    this.blackFounding = opts.black.plus === true && opts.black.founding === true;
+    this.whiteStyle = opts.white.plus === true ? (opts.white.style ?? '') : '';
+    this.blackStyle = opts.black.plus === true ? (opts.black.style ?? '') : '';
     this.whiteVoice = opts.white.voice;
     this.blackVoice = opts.black.voice;
     this.whiteMs = opts.initialMs;
@@ -129,6 +137,16 @@ export class GameRoom {
   setPlusMark(playerId: string, plus: boolean) {
     if (playerId === this.whiteId) this.whitePlus = plus;
     else if (playerId === this.blackId) this.blackPlus = plus;
+  }
+
+  setPlusStyle(playerId: string, style: string, founding: boolean) {
+    if (playerId === this.whiteId) {
+      this.whiteStyle = style;
+      this.whiteFounding = founding;
+    } else if (playerId === this.blackId) {
+      this.blackStyle = style;
+      this.blackFounding = founding;
+    }
   }
 
   setNickname(playerId: string, nickname: string, badge?: string) {
@@ -471,6 +489,10 @@ export class GameRoom {
       blackRank: this.blackRank,
       whitePlus: this.whitePlus,
       blackPlus: this.blackPlus,
+      whiteFounding: this.whiteFounding,
+      blackFounding: this.blackFounding,
+      whiteStyle: this.whiteStyle,
+      blackStyle: this.blackStyle,
       whiteMs: clocks.whiteMs,
       blackMs: clocks.blackMs,
       serverNow: now,

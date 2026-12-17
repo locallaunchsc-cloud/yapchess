@@ -51,6 +51,12 @@ export type GameView = {
   blackRank?: string;
   whitePlus?: boolean;
   blackPlus?: boolean;
+  /** Founding Member tag for Plus players. */
+  whiteFounding?: boolean;
+  blackFounding?: boolean;
+  /** Plus style "color.frame" chosen by that player. Empty for default or non-Plus. */
+  whiteStyle?: string;
+  blackStyle?: string;
   whiteMs: number;
   blackMs: number;
   serverNow: number;

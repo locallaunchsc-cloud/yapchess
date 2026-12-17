@@ -17,6 +17,22 @@ export function RankBadge(props: { rank: string | undefined; testId?: string }) 
   );
 }
 
+export function FoundingTag() {
+  return (
+    <span className="founding-tag" data-testid="founding-tag" title="Founding Member">
+      Founding Member
+    </span>
+  );
+}
+
+export function SupporterChip() {
+  return (
+    <span className="supporter-chip" data-testid="supporter-chip">
+      HoodChess supporter
+    </span>
+  );
+}
+
 export function PlusMark() {
   return (
     <span className="plus-mark" data-testid="plus-mark" title="YapChess+">

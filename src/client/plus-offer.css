@@ -1,0 +1,54 @@
+
+/* Plus status that opponents see: name colors, founding tag, supporter chip, board frames */
+.plus-name.name-lime, .name-lime { color: #d6ff4a; }
+.plus-name.name-gold, .name-gold { color: #f2c230; }
+.plus-name.name-pink, .name-pink { color: #ff7ad9; }
+.plus-name.name-cyan, .name-cyan { color: #5fe3ff; }
+.plus-name.name-orange, .name-orange { color: #ff9f43; }
+.founding-tag {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.62em;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.35;
+  vertical-align: 0.15em;
+  white-space: nowrap;
+  background: linear-gradient(135deg, #fff4c2, #e8b93a 60%, #b8860b);
+  color: #2a1d00;
+  border: 1px solid #fff1b0;
+}
+.supporter-chip {
+  display: block;
+  font-size: 0.68em;
+  font-weight: 700;
+  color: #d6ff4a;
+  opacity: 0.9;
+  letter-spacing: 0.02em;
+}
+.board-stage.plus-frame { border-radius: 10px; padding: 5px; }
+.board-stage.frame-gold { background: linear-gradient(135deg, #fff1b0, #f2c230 45%, #b8860b); box-shadow: 0 0 18px rgba(242, 194, 48, 0.55); }
+.board-stage.frame-neon { background: linear-gradient(135deg, #d6ff4a, #5fe3ff); box-shadow: 0 0 18px rgba(214, 255, 74, 0.6); }
+.board-stage.frame-royal { background: linear-gradient(135deg, #c9a2ff, #7b3fe4 50%, #3b1d78); box-shadow: 0 0 18px rgba(150, 90, 255, 0.55); }
+.plus-perks { margin: 10px 0 6px; padding-left: 20px; display: grid; gap: 4px; }
+.plus-perks li:first-child { font-weight: 700; }
+.plus-supports { font-size: 0.9em; opacity: 0.85; margin: 4px 0 8px; }
+.plus-trial { font-size: 0.9em; margin: 6px 0; }
+.plus-card form { margin-top: 8px; }
+.plus-card .lifetime-btn { background: linear-gradient(135deg, #fff1b0, #f2c230 55%, #d9a51c); color: #2a1d00; }
+.plus-card small { display: block; text-align: center; opacity: 0.85; margin-top: 4px; }
+.plus-preview { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.plus-preview-name { font-weight: 800; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.plus-preview-name .plus-mark { margin-left: 0; }
+.plus-preview-name .founding-tag { margin-left: 2px; }
+.plus-preview .supporter-chip { display: inline-block; }
+.plus-style { display: grid; gap: 8px; margin: 12px 0; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(214, 255, 74, 0.5); }
+.style-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.style-row > span { min-width: 84px; font-size: 0.9em; opacity: 0.85; }
+.swatch-btn { padding: 4px 10px; border-radius: 8px; font-weight: 800; border: 2px solid transparent; background: rgba(255, 255, 255, 0.08); color: inherit; width: auto !important; }
+.swatch-btn.on { border-color: #fff; }
+.swatch-btn.frame-pick-gold { box-shadow: inset 0 0 0 3px #f2c230; }
+.swatch-btn.frame-pick-neon { box-shadow: inset 0 0 0 3px #d6ff4a; }
+.swatch-btn.frame-pick-royal { box-shadow: inset 0 0 0 3px #9b6bff; }

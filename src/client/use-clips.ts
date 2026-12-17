@@ -13,6 +13,7 @@ type Input = {
   blackName?: string;
   pieceSet?: PieceSetId;
   clipMark?: string;
+  supporter?: boolean;
   whiteRank?: string;
   blackRank?: string;
 };
@@ -78,6 +79,7 @@ export function useClipRecorder(active: boolean, input: Input) {
         blackName: snap.blackName,
         pieceSet: snap.pieceSet,
         clipMark: snap.clipMark,
+        supporter: snap.supporter,
         whiteRank: snap.whiteRank,
         blackRank: snap.blackRank,
       });

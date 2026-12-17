@@ -7,6 +7,10 @@ export type CheckoutParams = {
   clientReferenceId: string;
   description: string;
   metadata: Record<string, string>;
+  /** 'subscription' (default) or a one-time 'payment' for lifetime. */
+  mode?: 'subscription' | 'payment';
+  /** Free trial days for a subscription checkout. */
+  trialDays?: number;
 };
 
 export type CheckoutSession = {
@@ -18,6 +22,8 @@ export type CheckoutSession = {
   customerId: string | null;
   subscriptionId: string | null;
   metadata: Record<string, string>;
+  mode?: string | null;
+  amountTotal?: number | null;
 };
 
 export type Sub = {
@@ -74,6 +80,10 @@ export interface StripeGateway {
   retrieveInvoice(id: string): Promise<Inv>;
   retrieveCharge(id: string): Promise<Charge>;
   retrieveDispute(id: string): Promise<Dispute>;
+  /** Active price id for a lookup key, or null. Optional so older fakes keep working. */
+  findPriceByLookupKey?(lookupKey: string): Promise<string | null>;
+  /** Customers whose metadata has key=value. Optional. */
+  countCustomersByMetadata?(key: string, value: string): Promise<number>;
   constructEvent(raw: Buffer, signature: string, secret: string): GatewayEvent;
 }
 
@@ -97,6 +107,8 @@ function mapSession(session: Stripe.Checkout.Session): CheckoutSession {
     customerId: idOf(session.customer),
     subscriptionId: idOf(session.subscription),
     metadata: meta(session.metadata),
+    mode: session.mode,
+    amountTotal: session.amount_total,
   };
 }
 
@@ -133,6 +145,25 @@ export function liveStripeGateway(secretKey: string): StripeGateway {
 
   return {
     async createCheckoutSession(params, idempotencyKey) {
+      if (params.mode === 'payment') {
+        const session = await stripe.checkout.sessions.create(
+          {
+            mode: 'payment',
+            ui_mode: 'hosted_page',
+            origin_context: 'web',
+            integration_identifier: 'hosted_web_0001',
+            line_items: [{ price: params.priceId, quantity: 1 }],
+            customer_creation: 'always',
+            success_url: params.successUrl,
+            cancel_url: params.cancelUrl,
+            client_reference_id: params.clientReferenceId,
+            metadata: params.metadata,
+            payment_intent_data: { description: params.description, metadata: params.metadata },
+          },
+          { idempotencyKey },
+        );
+        return mapSession(session);
+      }
       const session = await stripe.checkout.sessions.create(
         {
           mode: 'subscription',
@@ -148,7 +179,9 @@ export function liveStripeGateway(secretKey: string): StripeGateway {
             description: params.description,
             metadata: params.metadata,
             billing_mode: { type: 'flexible' },
+            ...(params.trialDays ? { trial_period_days: params.trialDays } : {}),
           },
+          ...(params.trialDays ? { payment_method_collection: 'always' as const } : {}),
         },
         { idempotencyKey },
       );
@@ -216,6 +249,25 @@ export function liveStripeGateway(secretKey: string): StripeGateway {
     async retrieveDispute(id) {
       const dispute = await stripe.disputes.retrieve(id);
       return { id: dispute.id, chargeId: idOf(dispute.charge) };
+    },
+    async findPriceByLookupKey(lookupKey) {
+      const list = await stripe.prices.list({ lookup_keys: [lookupKey], active: true, limit: 1 });
+      return list.data[0]?.id ?? null;
+    },
+    async countCustomersByMetadata(key, value) {
+      let count = 0;
+      let page: string | undefined;
+      for (let i = 0; i < 10; i += 1) {
+        const found = await stripe.customers.search({
+          query: `metadata['${key}']:'${value}'`,
+          limit: 100,
+          ...(page ? { page } : {}),
+        });
+        count += found.data.length;
+        if (!found.has_more || !found.next_page) break;
+        page = found.next_page;
+      }
+      return count;
     },
     constructEvent(raw, signature, secret) {
       const event = stripe.webhooks.constructEvent(raw, signature, secret);

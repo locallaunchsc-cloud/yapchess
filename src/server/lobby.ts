@@ -5,7 +5,7 @@ import { sanitizeBadge, type Badge } from '../shared/flair';
 import { rankForWins } from '../shared/wins';
 import { isFounderSecret } from './founder';
 import { randomNickname, sanitizeNickname } from '../shared/names';
-import { hasPlus } from '../shared/plus';
+import { encodePlusStyle, hasPlus, sanitizePlusStyle } from '../shared/plus';
 import { parseSkill, skillCompatible, type SkillSeek } from '../shared/skill';
 import { isTimeControl, shorterTime, timeControlMs } from '../shared/time';
 import {
@@ -46,6 +46,8 @@ type Session = {
   badge: Badge;
   rank: string;
   founder: boolean;
+  plusFounding: boolean;
+  plusStyle: string;
   featuresUsed: Set<FeatureName>;
   connected: boolean;
   blocked: Set<string>;
@@ -296,7 +298,7 @@ export class Lobby {
     return problems;
   }
 
-  hello(socketId: string, payload: unknown, access: { plus?: boolean; entitlementId?: string | null } = {}) {
+  hello(socketId: string, payload: unknown, access: { plus?: boolean; entitlementId?: string | null; founding?: boolean } = {}) {
     const body = asRecord(payload);
     const wantId = typeof body.playerId === 'string' ? body.playerId : '';
     const token = typeof body.token === 'string' ? body.token : '';
@@ -314,6 +316,8 @@ export class Lobby {
     if (!session) session = this.makeSession(body.nickname);
     if (access.plus !== undefined) session.plus = access.plus;
     if (access.entitlementId !== undefined) session.entitlementId = access.entitlementId;
+    if (access.founding !== undefined) session.plusFounding = access.founding;
+    session.plusStyle = session.plus ? cleanStyle(body) : '';
     session.nickname = sanitizeNickname(body.nickname, session.nickname);
     if (hasPlus('flair', session.plus)) session.badge = sanitizeBadge(body.badge, session.badge);
     else session.badge = '';
@@ -900,6 +904,7 @@ export class Lobby {
     session.plus = plus;
     if (!plus) {
       session.badge = '';
+      session.plusStyle = '';
       if (session.skill && session.enqueuedAt != null) {
         session.skill = null;
         this.removeFromQueue(session.id);
@@ -916,6 +921,7 @@ export class Lobby {
     const plusGame = this.gameOf(playerId);
     if (plusGame) {
       plusGame.setPlusMark(playerId, plus);
+      plusGame.setPlusStyle(playerId, plus ? session.plusStyle : '', plus && session.plusFounding);
       this.pushState(plusGame);
     }
     this.send(session.id, 'plus', { entitled: plus });
@@ -948,6 +954,20 @@ export class Lobby {
     return session.plus || session.founder;
   }
 
+  /** Plus player picks a name color and board frame; the opponent sees it. */
+  setPlusStyle(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    const next = session.plus ? cleanStyle(asRecord(payload)) : '';
+    if (next === session.plusStyle) return;
+    session.plusStyle = next;
+    const game = this.gameOf(playerId);
+    if (game) {
+      game.setPlusStyle(playerId, next, session.plus && session.plusFounding);
+      this.pushState(game);
+    }
+  }
+
   /** Client reports its stored win count; the server maps it to a badge. The founder badge wins. */
   setWins(playerId: string, payload: unknown) {
     const session = this.sessions.get(playerId);
@@ -974,6 +994,8 @@ export class Lobby {
       badge: '',
       rank: '',
       founder: false,
+      plusFounding: false,
+      plusStyle: '',
       featuresUsed: new Set(),
       connected: false,
       blocked: new Set(),
@@ -1185,8 +1207,8 @@ export class Lobby {
       timeControl: tc,
       initialMs: timeControlMs(tc),
       now: this.now(),
-      white: { id: white.id, nickname: white.nickname, voice: white.prefs.voice, badge: white.badge, rank: white.rank, plus: white.plus },
-      black: { id: black.id, nickname: black.nickname, voice: black.prefs.voice, badge: black.badge, rank: black.rank, plus: black.plus },
+      white: { id: white.id, nickname: white.nickname, voice: white.prefs.voice, badge: white.badge, rank: white.rank, plus: white.plus, founding: white.plus && white.plusFounding, style: white.plus ? white.plusStyle : '' },
+      black: { id: black.id, nickname: black.nickname, voice: black.prefs.voice, badge: black.badge, rank: black.rank, plus: black.plus, founding: black.plus && black.plusFounding, style: black.plus ? black.plusStyle : '' },
     });
     if (mode === 'invite') game.roomCode = a.inviteCode ?? b.inviteCode;
     if (white.clipsOn) game.setClips(white.id, true);
@@ -1760,6 +1782,10 @@ function cleanMoveId(value: unknown): string {
   const trimmed = value.trim();
   if (!/^[A-Za-z0-9_-]{8,80}$/.test(trimmed)) return '';
   return trimmed;
+}
+
+function cleanStyle(body: Record<string, unknown>): string {
+  return encodePlusStyle(sanitizePlusStyle(body.plusColor, body.plusFrame));
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

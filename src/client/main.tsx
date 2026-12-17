@@ -12,6 +12,7 @@ import { App } from './App';
 import { CrashBoundary } from './crash';
 import { I18nProvider, LanguagePicker } from './i18n';
 import './styles.css';
+import './plus-offer.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root');
