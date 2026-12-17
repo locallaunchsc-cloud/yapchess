@@ -66,10 +66,13 @@ import {
   saveStreak,
 } from './storage';
 import { VoiceSession, type SignalMessage, type VoicePhase } from './voice';
+import { SpectatorFeeds } from './spectator-feeds';
+import { SpectatorVoice, type Seat } from './spectator-voice';
+import { SpectateScreen, type LiveGame, type SpectateGame } from './Spectate';
 
 const PlusOffer = lazy(() => import('./PlusOffer').then((mod) => ({ default: mod.PlusOffer })));
 
-type Phase = 'boot' | 'lobby' | 'queue' | 'invite' | 'game';
+type Phase = 'boot' | 'lobby' | 'queue' | 'invite' | 'game' | 'spectate';
 type Action = { type: 'queue' } | { type: 'invite' } | { type: 'join'; code: string };
 type Premove = { from: string; to: string; promotion?: string };
 type Optimistic = { fen: string; from: string; to: string };
@@ -161,6 +164,16 @@ export function App() {
   const sessionRef = useRef<SessionInfo | null>(null);
   const gameRef = useRef<GameView | null>(null);
   const voiceRef = useRef<VoiceSession | null>(null);
+  const feedsRef = useRef<SpectatorFeeds | null>(null);
+  const feedsGameRef = useRef<string | null>(null);
+  const pendingSpecsRef = useRef<{ spectatorId: string; iceServers?: IceServer[] }[]>([]);
+  const specVoiceRef = useRef<SpectatorVoice | null>(null);
+  const spectatingRef = useRef<string | null>(null);
+  const [liveGames, setLiveGames] = useState<LiveGame[]>([]);
+  const [spectators, setSpectators] = useState(0);
+  const [spectateGame, setSpectateGame] = useState<SpectateGame | null>(null);
+  const [specStreams, setSpecStreams] = useState<Record<Seat, MediaStream> | null>(null);
+  const [specBump, setSpecBump] = useState(0);
   const homeRef = useRef(false);
   const signalQueueRef = useRef<SignalMessage[]>([]);
   const premoveRef = useRef<PremoveQueue>([]);
@@ -305,6 +318,19 @@ export function App() {
       onRemote: () => setRemoteBump((value) => value + 1),
     });
     voiceRef.current = voice;
+    if (feedsGameRef.current !== next.id) {
+      feedsRef.current?.close();
+      feedsGameRef.current = next.id;
+      feedsRef.current = new SpectatorFeeds({
+        stream: local,
+        iceServers: servers,
+        send: (spectatorId, message) => socketRef.current?.emit('spec_signal', { spectatorId, message }),
+      });
+      setSpectators(0);
+    } else {
+      feedsRef.current?.setStream(local);
+    }
+    for (const pending of pendingSpecsRef.current.splice(0)) void feedsRef.current?.add(pending.spectatorId, pending.iceServers);
     if (sessionRef.current?.testHooks) window.__voicePc = voice.pc;
     for (const message of queued) void voice.handleSignal(message);
     void voice.start();
@@ -438,6 +464,9 @@ export function App() {
     homeRef.current = true;
     voiceRef.current?.close();
     voiceRef.current = null;
+    feedsRef.current?.close();
+    feedsRef.current = null;
+    feedsGameRef.current = null;
     if (sessionRef.current?.testHooks) window.__voicePc = undefined;
     gameRef.current = null;
     setGame(null);
@@ -606,6 +635,12 @@ export function App() {
       setPhase('lobby');
     });
     socket.on('matched', (payload: { game: GameView; freshVoice?: boolean; iceServers?: IceServer[] }) => {
+      if (spectatingRef.current) {
+        spectatingRef.current = null;
+        specVoiceRef.current?.close();
+        specVoiceRef.current = null;
+        setSpectateGame(null);
+      }
       homeRef.current = false;
       pendingMoveRef.current = null;
       premoveRef.current = [];
@@ -717,6 +752,53 @@ export function App() {
       const item = { id, emoji: payload.emoji, yours: payload.yours === true };
       setReactions((list) => [...list.slice(-5), item]);
       window.setTimeout(() => setReactions((list) => list.filter((entry) => entry.id !== id)), 1300);
+    });
+    socket.on('live_games', (payload: { games?: LiveGame[] }) => {
+      setLiveGames(Array.isArray(payload?.games) ? payload.games : []);
+    });
+    socket.on('spectators', (payload: { count?: number }) => {
+      setSpectators(typeof payload?.count === 'number' ? payload.count : 0);
+    });
+    socket.on('spec_join', (payload: { spectatorId?: string; iceServers?: IceServer[] }) => {
+      if (!payload?.spectatorId) return;
+      const feeds = feedsRef.current;
+      if (!feeds || !gameRef.current || feedsGameRef.current !== gameRef.current.id) {
+        pendingSpecsRef.current.push({ spectatorId: payload.spectatorId, iceServers: payload.iceServers });
+        return;
+      }
+      void feeds.add(payload.spectatorId, payload.iceServers);
+    });
+    socket.on('spec_leave', (payload: { spectatorId?: string }) => {
+      if (payload?.spectatorId) feedsRef.current?.remove(payload.spectatorId);
+      pendingSpecsRef.current = pendingSpecsRef.current.filter((item) => item.spectatorId !== payload?.spectatorId);
+    });
+    socket.on('spec_signal', (payload: { spectatorId?: string; from?: Seat; message?: SignalMessage }) => {
+      if (!payload?.message) return;
+      if (payload.from && spectatingRef.current) {
+        void specVoiceRef.current?.handleSignal(payload.from, payload.message);
+        return;
+      }
+      if (payload.spectatorId) void feedsRef.current?.handleSignal(payload.spectatorId, payload.message);
+    });
+    socket.on('spectate_state', (payload: { game?: SpectateGame; iceServers?: IceServer[] }) => {
+      const next = payload?.game;
+      if (!next || spectatingRef.current !== next.id) return;
+      specVoiceRef.current?.setIce(payload.iceServers);
+      setSpectateGame(next);
+      setPhase('spectate');
+    });
+    socket.on('spectate_error', () => {
+      if (!spectatingRef.current) return;
+      spectatingRef.current = null;
+      specVoiceRef.current?.close();
+      specVoiceRef.current = null;
+      setSpectateGame(null);
+      setPhase('lobby');
+      setToast('That game is no longer available to watch.');
+      socketRef.current?.emit('live_list');
+    });
+    socket.on('spectate_left', () => {
+      spectatingRef.current = null;
     });
     socket.on('signal', (message: SignalMessage) => {
       const voice = voiceRef.current;
@@ -848,6 +930,7 @@ export function App() {
       savePrefs({ ...prefsRef.current });
       voiceRef.current?.setMuted(false);
       voiceRef.current?.attachLocalStream(stream);
+      feedsRef.current?.setStream(stream);
       socketRef.current?.emit('voice_state', { muted: false, mode: 'voice' });
       setGame((current) => (current ? { ...current, yourVoice: 'voice' } : current));
       setMicBlock(null);
@@ -873,6 +956,7 @@ export function App() {
       savePrefs({ ...prefsRef.current });
       setMicBlock(null);
       voiceRef.current?.attachLocalStream(next);
+      feedsRef.current?.setStream(next);
       socketRef.current?.emit('voice_state', { muted: false, mode: 'voice' });
       setGame((current) => (current ? { ...current, yourVoice: 'voice' } : current));
     } catch (error) {
@@ -1060,6 +1144,39 @@ export function App() {
           onPlus={() => setUpgrade('plus.openTitle')}
           totals={totals}
           onFriends={() => setFriendsOpen(true)}
+          liveGames={liveGames}
+          onWatch={(id) => {
+            spectatingRef.current = id;
+            const voice = new SpectatorVoice({
+              iceServers: sessionRef.current?.iceServers ?? [],
+              send: (to, message) => socketRef.current?.emit('spectate_signal', { to, message }),
+              onTrack: () => setSpecBump((value) => value + 1),
+              onState: () => undefined,
+            });
+            specVoiceRef.current?.close();
+            specVoiceRef.current = voice;
+            setSpecStreams(voice.streams);
+            setSpectateGame(null);
+            socketRef.current?.emit('spectate', { gameId: id });
+          }}
+        />
+      ) : null}
+      {phase === 'spectate' && spectateGame && specStreams ? (
+        <SpectateScreen
+          game={spectateGame}
+          streams={specStreams}
+          bump={specBump}
+          pieceSet={pieceSet}
+          onLeave={() => {
+            spectatingRef.current = null;
+            specVoiceRef.current?.close();
+            specVoiceRef.current = null;
+            setSpectateGame(null);
+            setSpecStreams(null);
+            setPhase('lobby');
+            socketRef.current?.emit('spectate_leave');
+            socketRef.current?.emit('live_list');
+          }}
         />
       ) : null}
       {phase === 'queue' ? (
@@ -1118,6 +1235,7 @@ export function App() {
           plusSupporter={plus.entitled}
           onClipSaved={() => nudgeRef.current('plus.nudgeClip')}
           voiceLabel={voiceLabel(voicePhase, game)}
+          spectators={spectators}
           needsTap={needsTap}
           muted={muted}
           opponentMuted={opponentMuted}

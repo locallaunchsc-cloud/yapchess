@@ -59,6 +59,8 @@ export class GameRoom {
   private pgnMoveNumber = 1;
   private pgnBlackFirst = false;
   roomCode: string | null = null;
+  /** True for a game started from a private link (not a friend challenge). Private games cannot be spectated. */
+  privateLink = false;
   whiteClips = false;
   blackClips = false;
 

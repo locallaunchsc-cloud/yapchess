@@ -116,6 +116,9 @@ export class Lobby {
   private readonly challenges = new Map<string, Challenge>();
   private lastCounterFlush = 0;
   private readonly relays = new Map<string, Relay>();
+  /** Spectators watching each public game (session ids). */
+  private readonly watchers = new Map<string, Set<string>>();
+  private readonly watching = new Map<string, string>();
   private readonly sessions = new Map<string, Session>();
   private readonly bySocket = new Map<string, string>();
   private readonly queues: Record<TimeControlId, string[]> = { '1': [], '3': [], '5': [], '10': [] };
@@ -375,6 +378,22 @@ export class Lobby {
       this.send(session.id, 'invite', { code: session.inviteCode });
     }
 
+    if (session.gameId) {
+      const watched = this.games.get(session.gameId);
+      const set = watched ? this.watchers.get(watched.id) : undefined;
+      if (watched && set && !watched.privateLink) {
+        const color = session.id === watched.whiteId ? 'w' : 'b';
+        for (const spectatorId of set) {
+          this.send(session.id, 'spec_join', { spectatorId, color, iceServers: this.iceFor(watched.id) });
+        }
+        this.send(session.id, 'spectators', { count: set.size });
+      }
+    }
+    const watchingId = this.watching.get(session.id);
+    if (watchingId) {
+      const watched = this.games.get(watchingId);
+      if (watched) this.send(session.id, 'spectate_state', { game: this.spectateView(watched), iceServers: this.iceFor(watched.id) });
+    }
     const profileId = cleanProfileId(body.profileId);
     if (profileId) {
       session.profileId = profileId;
@@ -404,6 +423,7 @@ export class Lobby {
     this.bySocket.delete(socketId);
     session.socketId = null;
     session.connected = false;
+    this.dropSpectator(session.id, false);
     session.disconnectedAt = this.now();
     session.wantsQueue = session.enqueuedAt != null;
     this.removeFromQueue(session.id);
@@ -431,6 +451,7 @@ export class Lobby {
   }
 
   queue(playerId: string, timeControl: TimeControlId, voice: VoiceMode, skillRaw?: unknown) {
+    this.dropSpectator(playerId, false);
     const session = this.sessions.get(playerId);
     if (!session) return;
     if (this.closedToNewGames(session.id)) return;
@@ -621,7 +642,7 @@ export class Lobby {
       session.inviteCode = null;
     }
     this.daily?.use('rooms');
-    this.createGame(host.id, session.id, host.prefs.timeControl, 'invite');
+    this.createGame(host.id, session.id, host.prefs.timeControl, 'invite', undefined, true, true);
     this.flush();
   }
 
@@ -681,6 +702,7 @@ export class Lobby {
   }
 
   next(playerId: string) {
+    this.dropSpectator(playerId, false);
     const session = this.sessions.get(playerId);
     if (!session) return;
     const retry = this.skipRetry(session, this.now());
@@ -731,6 +753,7 @@ export class Lobby {
   }
 
   rematch(playerId: string) {
+    this.dropSpectator(playerId, false);
     const session = this.sessions.get(playerId);
     const game = session?.gameId ? this.games.get(session.gameId) : undefined;
     if (!session || !game?.result || game.rematchStarted) return;
@@ -753,7 +776,7 @@ export class Lobby {
       if (whiteSession) this.markLeft(game, whiteSession);
       if (blackSession) this.markLeft(game, blackSession);
       // Swap colors: the player who had black moves first this time.
-      this.createGame(previousBlack, previousWhite, tc, mode, previousBlack, false);
+      this.createGame(previousBlack, previousWhite, tc, mode, previousBlack, false, game.privateLink);
     } else this.pushState(game);
     this.flush();
   }
@@ -829,6 +852,7 @@ export class Lobby {
     else if (session.id === game.blackId) game.blackVoice = session.prefs.voice;
     const opponent = game.opponentId(session.id);
     if (opponent) this.send(opponent, 'peer_voice', { muted, mode: session.prefs.voice });
+    this.pushSpectators(game, 'spectate_state');
     this.flush();
   }
 
@@ -1187,6 +1211,7 @@ export class Lobby {
     mode: 'random' | 'invite',
     fixedWhiteId?: string,
     freshVoice = true,
+    privateGame = false,
   ) {
     if (aId === bId) return;
     const a = this.sessions.get(aId);
@@ -1211,11 +1236,14 @@ export class Lobby {
       black: { id: black.id, nickname: black.nickname, voice: black.prefs.voice, badge: black.badge, rank: black.rank, plus: black.plus, founding: black.plus && black.plusFounding, style: black.plus ? black.plusStyle : '' },
     });
     if (mode === 'invite') game.roomCode = a.inviteCode ?? b.inviteCode;
+    if (privateGame || (mode === 'invite' && game.roomCode)) game.privateLink = true;
     if (white.clipsOn) game.setClips(white.id, true);
     if (black.clipsOn) game.setClips(black.id, true);
     this.games.set(game.id, game);
     this.bind(white, game, 'w');
     this.bind(black, game, 'b');
+    this.dropSpectator(white.id, true);
+    this.dropSpectator(black.id, true);
     this.matches += 1;
     this.counters.noteGame();
     this.broadcastTotals();
@@ -1385,6 +1413,7 @@ export class Lobby {
             fen: clock.fen,
           });
         }
+        this.pushSpectators(game, 'spectate_state');
       }
     }
   }
@@ -1396,6 +1425,7 @@ export class Lobby {
       this.daily?.gameFinished(Math.max(0, this.now() - game.createdAt));
     }
     this.closeRelay(game.id);
+    this.endSpectating(game);
     this.log.info('game_over', { gameId: game.id, result: game.result });
     const now = this.now();
     for (const id of [game.whiteId, game.blackId]) {
@@ -1412,6 +1442,7 @@ export class Lobby {
         this.send(id, 'state', { game: game.view(id, now), iceServers: this.iceFor(game.id) });
       }
     }
+    this.pushSpectators(game, 'spectate_state');
   }
 
   private pushMoved(
@@ -1434,6 +1465,7 @@ export class Lobby {
         moveId: result.moveId,
       });
     }
+    this.pushSpectators(game, 'spectate_state');
   }
 
   private armGrace(playerId: string) {
@@ -1516,8 +1548,12 @@ export class Lobby {
     if (!force && now - this.lastStats < 2000) return;
     this.lastStats = now;
     const stats = this.stats();
+    const live = this.liveGames();
     for (const session of this.sessions.values()) {
-      if (session.connected) this.send(session.id, 'stats', stats);
+      if (session.connected) {
+        this.send(session.id, 'stats', stats);
+        this.send(session.id, 'live_games', { games: live });
+      }
     }
   }
 
@@ -1742,6 +1778,183 @@ export class Lobby {
     for (const session of this.sessions.values()) {
       if (session.connected) this.send(session.id, 'totals', totals);
     }
+  }
+
+  // ---- Spectating -------------------------------------------------------
+
+  private spectatable(game: GameRoom | undefined | null): game is GameRoom {
+    return Boolean(game && !game.privateLink);
+  }
+
+  private spectatorCount(gameId: string): number {
+    return this.watchers.get(gameId)?.size ?? 0;
+  }
+
+  private liveGames(): Record<string, unknown>[] {
+    const out: Record<string, unknown>[] = [];
+    for (const game of this.games.values()) {
+      if (game.result || game.privateLink) continue;
+      out.push({
+        id: game.id,
+        whiteName: game.whiteName,
+        blackName: game.blackName,
+        timeControl: game.timeControl,
+        spectators: this.spectatorCount(game.id),
+      });
+    }
+    return out.slice(0, 50);
+  }
+
+  private spectateView(game: GameRoom): Record<string, unknown> {
+    const now = this.now();
+    const white = this.sessions.get(game.whiteId);
+    const view = game.view(white ? game.whiteId : game.blackId, now) as unknown as Record<string, unknown>;
+    return {
+      id: game.id,
+      timeControl: game.timeControl,
+      ply: view.ply,
+      fen: view.fen,
+      turn: view.turn,
+      whiteName: game.whiteName,
+      blackName: game.blackName,
+      whiteMs: view.whiteMs,
+      blackMs: view.blackMs,
+      serverNow: now,
+      clockRunning: view.clockRunning,
+      initialMs: view.initialMs,
+      inCheck: view.inCheck,
+      lastMove: view.lastMove,
+      history: view.history,
+      status: view.status,
+      result: view.result,
+      whiteVoice: game.whiteVoice,
+      blackVoice: game.blackVoice,
+      spectators: this.spectatorCount(game.id),
+    };
+  }
+
+  private pushSpectators(game: GameRoom, event: string, extra: Record<string, unknown> = {}) {
+    const set = this.watchers.get(game.id);
+    if (!set || set.size === 0) return;
+    const payload = { game: this.spectateView(game), ...extra };
+    for (const id of set) {
+      if (this.sessions.get(id)?.connected) this.send(id, event, payload);
+    }
+  }
+
+  private pushSpectatorCount(game: GameRoom) {
+    const count = this.spectatorCount(game.id);
+    for (const id of [game.whiteId, game.blackId]) {
+      if (this.sessions.get(id)?.connected) this.send(id, 'spectators', { count });
+    }
+  }
+
+  private tellPlayers(game: GameRoom, event: string, payload: unknown) {
+    for (const id of [game.whiteId, game.blackId]) {
+      if (this.sessions.get(id)?.connected) this.send(id, event, payload);
+    }
+  }
+
+  /** Removes a spectator from whatever game they watch. */
+  private dropSpectator(spectatorId: string, notifySelf: boolean) {
+    const gameId = this.watching.get(spectatorId);
+    if (!gameId) return;
+    this.watching.delete(spectatorId);
+    const set = this.watchers.get(gameId);
+    set?.delete(spectatorId);
+    if (set && set.size === 0) this.watchers.delete(gameId);
+    const game = this.games.get(gameId);
+    if (game) {
+      this.tellPlayers(game, 'spec_leave', { spectatorId });
+      this.pushSpectatorCount(game);
+      this.pushSpectators(game, 'spectate_state');
+    }
+    if (notifySelf) this.send(spectatorId, 'spectate_left', {});
+  }
+
+  private endSpectating(game: GameRoom) {
+    const set = this.watchers.get(game.id);
+    if (!set) return;
+    for (const id of set) {
+      this.watching.delete(id);
+      if (this.sessions.get(id)?.connected) this.send(id, 'spectate_state', { game: this.spectateView(game) });
+    }
+    this.watchers.delete(game.id);
+  }
+
+  liveList(playerId: string) {
+    if (!this.sessions.get(playerId)) return;
+    this.send(playerId, 'live_games', { games: this.liveGames() });
+    this.flush();
+  }
+
+  spectate(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    const body = asRecord(payload);
+    const gameId = typeof body.gameId === 'string' ? body.gameId : '';
+    const game = this.games.get(gameId);
+    if (!this.spectatable(game) || session.gameId === gameId) {
+      this.send(session.id, 'spectate_error', { reason: 'unavailable' });
+      this.flush();
+      return;
+    }
+    if (this.watching.get(session.id) === gameId) {
+      this.send(session.id, 'spectate_state', { game: this.spectateView(game), iceServers: this.iceFor(game.id) });
+      this.flush();
+      return;
+    }
+    this.dropSpectator(session.id, false);
+    const set = this.watchers.get(gameId) ?? new Set<string>();
+    if (set.size >= 20) {
+      this.send(session.id, 'spectate_error', { reason: 'full' });
+      this.flush();
+      return;
+    }
+    set.add(session.id);
+    this.watchers.set(gameId, set);
+    this.watching.set(session.id, gameId);
+    this.send(session.id, 'spectate_state', { game: this.spectateView(game), iceServers: this.iceFor(game.id) });
+    // Each player opens a one-way audio link to the spectator and offers.
+    for (const [id, color] of [[game.whiteId, 'w'], [game.blackId, 'b']] as const) {
+      if (this.sessions.get(id)?.connected) {
+        this.send(id, 'spec_join', { spectatorId: session.id, color, iceServers: this.iceFor(game.id) });
+      }
+    }
+    this.pushSpectatorCount(game);
+    this.flush();
+  }
+
+  leaveSpectate(playerId: string) {
+    this.dropSpectator(playerId, true);
+    this.flush();
+  }
+
+  /** Spectator -> server -> one player. */
+  spectateSignal(playerId: string, payload: unknown) {
+    const body = asRecord(payload);
+    if (!isSignal(body.message)) return;
+    const gameId = this.watching.get(playerId);
+    const game = gameId ? this.games.get(gameId) : undefined;
+    if (!game) return;
+    const to = body.to === 'w' ? game.whiteId : body.to === 'b' ? game.blackId : null;
+    if (!to) return;
+    this.send(to, 'spec_signal', { spectatorId: playerId, message: body.message });
+    this.flush();
+  }
+
+  /** Player -> server -> one spectator. */
+  playerSpecSignal(playerId: string, payload: unknown) {
+    const body = asRecord(payload);
+    if (!isSignal(body.message)) return;
+    const session = this.sessions.get(playerId);
+    const game = session ? this.gameOf(playerId) : null;
+    if (!session || !game) return;
+    const spectatorId = typeof body.spectatorId === 'string' ? body.spectatorId : '';
+    if (this.watching.get(spectatorId) !== game.id) return;
+    const color = session.id === game.whiteId ? 'w' : 'b';
+    this.send(spectatorId, 'spec_signal', { from: color, message: body.message });
+    this.flush();
   }
 
   private send(id: string, event: string, payload: unknown) {

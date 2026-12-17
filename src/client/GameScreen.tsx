@@ -32,6 +32,7 @@ type Premove = { from: string; to: string; promotion?: string };
 type Promo = { from: string; to: string };
 
 type Props = {
+  spectators?: number;
   game: GameView;
   fen: string;
   lastMove: { from: string; to: string } | null;
@@ -176,6 +177,11 @@ export function GameScreen(props: Props) {
           tag={tr('game.stranger')}
         />
         <OpponentMicSlot />
+        {props.spectators ? (
+          <p className="spectator-count" data-testid="spectator-count">
+            👁 {props.spectators} watching
+          </p>
+        ) : null}
         <MicBannerSlot />
         <div className="board-wrap">
           {props.linkDown ? (

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { LiveGames, type LiveGame } from './Spectate';
 import { RankBadge } from './RankBadge';
 import { rankForWins } from '../shared/wins';
 import { BRAND } from '../shared/brand';
@@ -43,6 +44,8 @@ type Props = {
   onPlus: () => void;
   totals: { totalPlayers: number; totalGames: number };
   onFriends: () => void;
+  liveGames?: LiveGame[];
+  onWatch?: (id: string) => void;
 };
 
 export function Lobby(props: Props) {
@@ -255,6 +258,7 @@ export function Lobby(props: Props) {
           </a>
         </div>
       </section>
+      {props.onWatch ? <LiveGames games={props.liveGames ?? []} onWatch={props.onWatch} /> : null}
     </main>
   );
 }

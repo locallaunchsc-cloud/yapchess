@@ -456,6 +456,11 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, config: AppConfig, b
     });
     socket.on('voice_state', (payload: unknown) => guard(() => lobby.setMuted(playerId as string, payload)));
     socket.on('signal', (payload: unknown) => guard(() => lobby.signal(playerId as string, payload)));
+    socket.on('live_list', () => guard(() => lobby.liveList(playerId as string)));
+    socket.on('spectate', (payload: unknown) => guard(() => lobby.spectate(playerId as string, payload)));
+    socket.on('spectate_leave', () => guard(() => lobby.leaveSpectate(playerId as string)));
+    socket.on('spectate_signal', (payload: unknown) => guard(() => lobby.spectateSignal(playerId as string, payload)));
+    socket.on('spec_signal', (payload: unknown) => guard(() => lobby.playerSpecSignal(playerId as string, payload)));
     socket.on('count_visit', () => guard(() => lobby.countVisit(playerId as string)));
     socket.on('friend_add', (payload: unknown) => {
       if (!playerId) return;

@@ -996,3 +996,22 @@ button:focus-visible, input:focus-visible, a:focus-visible {
 .restore-box { display: grid; gap: 6px; padding: 12px; border-radius: 14px; border: 3px solid #d6ff4a; background: #140e1c; }
 .restore-box strong { color: #d6ff4a; font-size: 1.1em; }
 .restore-box code { font-size: 1.25em; font-weight: 700; text-align: center; padding: 8px; border: 1px dashed #d6ff4a; border-radius: 10px; user-select: all; }
+
+/* Live games and spectating */
+.live-games { margin-top: 14px; }
+.live-title { font-size: 1.05rem; margin: 0 0 8px; }
+.live-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.live-row { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; text-align: left; }
+.live-names { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-vs { opacity: 0.6; font-weight: 400; }
+.live-meta { opacity: 0.85; white-space: nowrap; }
+.spectate { max-width: 560px; margin: 0 auto; padding: 10px 12px 24px; display: grid; gap: 8px; }
+.spectate-top { display: flex; justify-content: space-between; align-items: center; }
+.spectate-badge { font-size: 0.9rem; opacity: 0.85; }
+.spectate-player { display: flex; align-items: center; gap: 8px; padding: 4px 2px; }
+.spectate-clock { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 700; }
+.spectate-mic { font-size: 0.8rem; opacity: 0.7; }
+.spectate-board { width: 100%; }
+.spectate-moves { font-size: 0.9rem; opacity: 0.85; line-height: 1.5; word-break: break-word; }
+.spectate-over { text-align: center; font-weight: 700; }
+.spectator-count { font-size: 0.85rem; opacity: 0.85; }
