@@ -1,0 +1,55 @@
+name: Unsigned iOS compile
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ios-wrapper
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install and build web assets
+        run: |
+          npm ci
+          npm run build
+          npx cap sync ios
+
+      - name: Show schemes
+        run: xcodebuild -project ios/App/App.xcodeproj -list
+
+      - name: Build unsigned iOS app
+        run: |
+          xcodebuild build \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find build/DerivedData/Build/Products -name 'App.app' -type d | head -1)
+          echo "app: $APP"
+          test -n "$APP"
+          mkdir -p build/Payload build/output
+          cp -R "$APP" build/Payload/
+          (cd build && zip -qry output/YapChess-unsigned.ipa Payload)
+          ls -lh build/output
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YapChess-unsigned-ipa
+          path: build/output/YapChess-unsigned.ipa
