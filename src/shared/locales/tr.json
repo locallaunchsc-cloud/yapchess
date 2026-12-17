@@ -333,5 +333,20 @@
   "friends.missing": "Bu koda sahip bir oyuncu yok.",
   "friends.removed": "Arkadaş kaldırıldı.",
   "friends.cantPlay": "Şu an müsait değil.",
-  "game.addFriend": "Arkadaş ekle"
+  "game.addFriend": "Arkadaş ekle",
+  "wins.progress": "{wins} / {next} wins to {code} · {title}",
+  "wins.unlocked": "Badge unlocked: {code} · {title}!",
+  "wins.allDone": "{wins} wins · every badge earned!",
+  "wins.total": "Total wins: {n}",
+  "wins.label": "Wins",
+  "plus.clipsFirst": "Unlimited clips",
+  "plus.clipsFirstBody": "Free players get 2 clips per device. YapChess+ gets unlimited clips.",
+  "plus.markLabel": "Clip watermark name or creator code",
+  "plus.markHint": "Shown on your saved clips. Leave empty for the normal YapChess watermark.",
+  "plus.markSave": "Save",
+  "plus.markSaved": "Saved.",
+  "plus.saveCode": "Save your restore code",
+  "plus.saveCodeBody": "There is no account. Keep this code somewhere safe so you can restore YapChess+ on another browser or phone.",
+  "plus.copyCode": "Copy code",
+  "plus.copiedCode": "Copied"
 }

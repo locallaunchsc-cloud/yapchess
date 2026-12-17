@@ -1,3 +1,4 @@
+import { FOUNDER_TITLE, sanitizeRank } from '../shared/wins';
 import { t } from '../shared/i18n';
 import { clampClipUsed } from '../shared/clips';
 import { BOARD_THEMES, type BoardThemeId } from './board-theme';
@@ -84,9 +85,15 @@ export type ClipPaintInput = {
   whiteName?: string;
   blackName?: string;
   pieceSet?: PieceSetId;
+  /** Plus custom watermark name. Empty keeps the default watermark. */
+  clipMark?: string;
+  whiteRank?: string;
+  blackRank?: string;
 };
 
-function drawNameRow(ctx: CanvasRenderingContext2D, color: 'w' | 'b', name: string, y: number, left: number, right: number) {
+function drawNameRow(ctx: CanvasRenderingContext2D, color: 'w' | 'b', name: string, y: number, left: number, right: number, rankRaw = '') {
+  const rank = sanitizeRank(rankRaw);
+  if (rank) return drawRankedNameRow(ctx, color, name, y, left, right, rank);
   const dot = 22;
   ctx.font = '700 58px sans-serif';
   const label = fitText(ctx, name || (color === 'w' ? 'White' : 'Black'), right - left - dot * 2 - 28, 700, 58);
@@ -131,12 +138,12 @@ export function paintClip(canvas: HTMLCanvasElement, input: ClipPaintInput) {
   ctx.fillStyle = '#b9a9c9';
   ctx.font = '600 34px sans-serif';
   ctx.fillText('BLACK', W / 2, 120);
-  drawNameRow(ctx, 'b', input.blackName ?? '', 190, BOARD_MARGIN, W - BOARD_MARGIN);
+  drawNameRow(ctx, 'b', input.blackName ?? '', 190, BOARD_MARGIN, W - BOARD_MARGIN, input.blackRank ?? '');
   ctx.textAlign = 'center';
   ctx.fillStyle = '#b9a9c9';
   ctx.font = '600 34px sans-serif';
   ctx.fillText('WHITE', W / 2, 270);
-  drawNameRow(ctx, 'w', input.whiteName ?? '', 340, BOARD_MARGIN, W - BOARD_MARGIN);
+  drawNameRow(ctx, 'w', input.whiteName ?? '', 340, BOARD_MARGIN, W - BOARD_MARGIN, input.whiteRank ?? '');
 
   for (let rank = 8; rank >= 1; rank -= 1) {
     for (let file = 0; file < 8; file += 1) {
@@ -167,7 +174,8 @@ export function paintClip(canvas: HTMLCanvasElement, input: ClipPaintInput) {
   ctx.fillStyle = '#d6ff4a';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const mark = `YapChess · ${input.host}`;
+  const custom = (input.clipMark ?? '').trim();
+  const mark = custom ? `${custom} · YapChess · ${input.host}` : `YapChess · ${input.host}`;
   fitText(ctx, mark, W - BOARD_MARGIN * 2, 600, 44);
   ctx.fillText(mark, W / 2, watermarkY);
 }
@@ -286,4 +294,58 @@ export function downloadClip(parts: Blob[], mime: string, ext: string) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
   return true;
+}
+
+const RANK_COLORS: Record<string, { bg: string; fg: string }> = {
+  YC: { bg: '#4fb36b', fg: '#06140a' },
+  YJ: { bg: '#3f8cff', fg: '#ffffff' },
+  ITT: { bg: '#b05cff', fg: '#ffffff' },
+  HGM: { bg: '#c8342b', fg: '#ffffff' },
+  SHGM: { bg: '#f2c230', fg: '#2a1d00' },
+};
+
+/** Same name row as drawNameRow, with a colored rank chip in front of the color dot. */
+function drawRankedNameRow(
+  ctx: CanvasRenderingContext2D,
+  color: 'w' | 'b',
+  name: string,
+  y: number,
+  left: number,
+  right: number,
+  rank: string,
+) {
+  const dot = 22;
+  const founder = rank === 'SHGM';
+  const text = founder ? FOUNDER_TITLE : rank;
+  ctx.font = '800 34px sans-serif';
+  const chipW = ctx.measureText(text).width + 28;
+  const chipH = 50;
+  const gap = 18;
+  ctx.font = '700 58px sans-serif';
+  const label = fitText(ctx, name || (color === 'w' ? 'White' : 'Black'), right - left - dot * 2 - 28 - chipW - gap, 700, 58);
+  const width = ctx.measureText(label).width;
+  const total = chipW + gap + dot * 2 + 28 + width;
+  let x = (CLIP_WIDTH - total) / 2;
+  const colors = RANK_COLORS[rank] ?? RANK_COLORS.YC!;
+  ctx.fillStyle = colors.bg;
+  ctx.beginPath();
+  ctx.roundRect(x, y - chipH / 2, chipW, chipH, 10);
+  ctx.fill();
+  ctx.fillStyle = colors.fg;
+  ctx.font = '800 34px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x + chipW / 2, y + 2);
+  x += chipW + gap;
+  ctx.beginPath();
+  ctx.arc(x + dot, y, dot, 0, Math.PI * 2);
+  ctx.fillStyle = color === 'w' ? '#fffaf3' : '#1a1224';
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#f7f1e8';
+  ctx.stroke();
+  ctx.fillStyle = '#f7f1e8';
+  ctx.font = '700 58px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(label, x + dot * 2 + 28, y + 2);
 }

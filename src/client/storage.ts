@@ -196,3 +196,107 @@ export function joinCodeFromLocation(): string {
   const raw = new URLSearchParams(window.location.search).get('play') ?? '';
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 }
+
+const WINS = 'yapchess-wins';
+const WINS_GAMES = 'yapchess-wins-games';
+const FOUNDER = 'yapchess-founder';
+const CLIP_MARK = 'yapchess-clip-mark';
+
+/** Total completed wins on this browser (localStorage, survives reloads). */
+export function loadWins(): number {
+  try {
+    const value = Number(localStorage.getItem(WINS) ?? '0');
+    return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveWins(value: number) {
+  try {
+    localStorage.setItem(WINS, String(Math.max(0, Math.floor(value))));
+  } catch {
+    /* private mode */
+  }
+}
+
+/** Counts one win for `gameId`, at most once per game (survives reloads and re-renders). */
+export function countWinOnce(gameId: string): { wins: number; before: number; counted: boolean } {
+  const before = loadWins();
+  try {
+    const seen = JSON.parse(localStorage.getItem(WINS_GAMES) ?? '[]') as unknown;
+    const list = Array.isArray(seen) ? seen.filter((id): id is string => typeof id === 'string') : [];
+    if (list.includes(gameId)) return { wins: before, before, counted: false };
+    const wins = before + 1;
+    saveWins(wins);
+    localStorage.setItem(WINS_GAMES, JSON.stringify([...list, gameId].slice(-40)));
+    return { wins, before, counted: true };
+  } catch {
+    const wins = before + 1;
+    saveWins(wins);
+    return { wins, before, counted: true };
+  }
+}
+
+export function loadFounderKey(): string {
+  try {
+    return localStorage.getItem(FOUNDER) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveFounderKey(key: string) {
+  try {
+    localStorage.setItem(FOUNDER, key);
+  } catch {
+    /* private mode */
+  }
+}
+
+export function clearFounderKey() {
+  try {
+    localStorage.removeItem(FOUNDER);
+  } catch {
+    /* private mode */
+  }
+}
+
+/** Reads ?founder=<secret> from the address bar, stores it, and removes it from the URL. */
+export function captureFounderLink(): boolean {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const key = params.get('founder');
+    if (!key) return false;
+    saveFounderKey(key.slice(0, 200));
+    params.delete('founder');
+    const next = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${next ? `?${next}` : ''}${window.location.hash}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const CLIP_MARK_MAX = 20;
+
+export function cleanClipMark(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[^\p{L}\p{N} _.@-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, CLIP_MARK_MAX);
+}
+
+export function loadClipMark(): string {
+  try {
+    return cleanClipMark(localStorage.getItem(CLIP_MARK) ?? '');
+  } catch {
+    return '';
+  }
+}
+
+export function saveClipMark(value: string) {
+  try {
+    localStorage.setItem(CLIP_MARK, cleanClipMark(value));
+  } catch {
+    /* private mode */
+  }
+}

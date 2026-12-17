@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { RankBadge } from './RankBadge';
+import { rankForWins } from '../shared/wins';
 import { BRAND } from '../shared/brand';
 import { BADGES, type Badge } from '../shared/flair';
 import type { SkillSeek } from '../shared/skill';
@@ -18,6 +20,8 @@ type Props = {
   stats: LobbyStats;
   nickname: string;
   streak: number;
+  wins?: number;
+  founder?: boolean;
   timeControl: TimeControlId;
   voice: VoiceMode;
   soundOn: boolean;
@@ -113,6 +117,10 @@ export function Lobby(props: Props) {
             </button>
           ))}
         </div>
+        <p className="wins-line" data-testid="lobby-wins">
+          <RankBadge rank={props.founder ? 'SHGM' : rankForWins(props.wins ?? 0)} testId="lobby-rank" />
+          {tr('wins.total', { n: props.wins ?? 0 })}
+        </p>
         <p className="streak" data-testid="streak">
           {tr('lobby.streak')} <strong>{props.streak}</strong>
         </p>

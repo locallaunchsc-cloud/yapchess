@@ -943,3 +943,56 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   .board-column { width: min(100%, calc(100dvh - 320px)); justify-self: center; }
   .preview { max-width: 360px; }
 }
+
+/* Win-tier badges and the gold founder badge */
+.rank-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.72em;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.35;
+  vertical-align: 0.12em;
+  white-space: nowrap;
+}
+.rank-yc { background: #4fb36b; color: #06140a; }
+.rank-yj { background: #3f8cff; color: #fff; }
+.rank-itt { background: #b05cff; color: #fff; }
+.rank-hgm { background: #c8342b; color: #fff; }
+.rank-badge.founder {
+  background: linear-gradient(135deg, #ffe27a, #f2c230 55%, #c9960f);
+  color: #2a1d00;
+  border: 1px solid #fff1b0;
+  box-shadow: 0 0 8px rgba(242, 194, 48, 0.55);
+  font-size: 0.66em;
+}
+.plus-mark {
+  display: inline-block;
+  margin-left: 5px;
+  width: 1.05em;
+  height: 1.05em;
+  border-radius: 50%;
+  background: #d6ff4a;
+  color: #172000;
+  font-size: 0.7em;
+  font-weight: 900;
+  line-height: 1.05em;
+  text-align: center;
+  vertical-align: 0.15em;
+}
+.wins-line { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; opacity: 0.9; }
+.win-progress { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12); }
+.win-progress.unlocked { border-color: #d6ff4a; box-shadow: 0 0 14px rgba(214, 255, 74, 0.35); }
+.win-progress p { margin: 0; }
+.win-progress-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.win-unlocked { font-weight: 800; color: #d6ff4a; font-size: 1.05em; }
+.win-bar { height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.win-bar i { display: block; height: 100%; background: linear-gradient(90deg, #4fb36b, #d6ff4a); transition: width 400ms ease; }
+.win-total { font-size: 0.85em; opacity: 0.8; }
+.plus-lead { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; border: 1px solid #d6ff4a; }
+.plus-lead strong { font-size: 1.15em; color: #d6ff4a; }
+.restore-box { display: grid; gap: 6px; padding: 12px; border-radius: 14px; border: 3px solid #d6ff4a; background: #140e1c; }
+.restore-box strong { color: #d6ff4a; font-size: 1.1em; }
+.restore-box code { font-size: 1.25em; font-weight: 700; text-align: center; padding: 8px; border: 1px dashed #d6ff4a; border-radius: 10px; user-select: all; }

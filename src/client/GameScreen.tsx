@@ -9,6 +9,8 @@ import type { BoardThemeId } from './board-theme';
 import { premoveChainLabel } from '../shared/premove';
 import type { PieceSetId } from './pieces';
 import { homeDecision } from '../shared/home';
+import { RankBadge, PlusMark } from './RankBadge';
+import { WinProgressBar } from './WinProgress';
 import { freshLowTime, nextLowTime } from '../shared/low-time';
 import { Board } from './Board';
 import { HomeBar, HomeButton } from './HomeBar';
@@ -35,6 +37,10 @@ type Props = {
   premove: readonly Premove[];
   pendingPromo: Promo | null;
   streak: number;
+  wins?: number;
+  winResult?: { gameId: string; wins: number; before: number; won: boolean } | null;
+  founder?: boolean;
+  clipMark?: string;
   voiceLabel: string;
   needsTap: boolean;
   muted: boolean;
@@ -91,6 +97,8 @@ export function GameScreen(props: Props) {
   const you = {
     name: youWhite ? game.whiteName : game.blackName,
     badge: youWhite ? game.whiteBadge : game.blackBadge,
+    rank: (youWhite ? game.whiteRank : game.blackRank) || (props.founder ? 'SHGM' : ''),
+    plus: youWhite ? game.whitePlus : game.blackPlus,
     color: game.yourColor,
     ms: youWhite ? game.whiteMs : game.blackMs,
     clockId: youWhite ? 'clock-white' : 'clock-black',
@@ -98,6 +106,8 @@ export function GameScreen(props: Props) {
   const opp = {
     name: youWhite ? game.blackName : game.whiteName,
     badge: youWhite ? game.blackBadge : game.whiteBadge,
+    rank: youWhite ? game.blackRank : game.whiteRank,
+    plus: youWhite ? game.blackPlus : game.whitePlus,
     color: youWhite ? 'b' : 'w',
     ms: youWhite ? game.blackMs : game.whiteMs,
     clockId: youWhite ? 'clock-black' : 'clock-white',
@@ -105,7 +115,7 @@ export function GameScreen(props: Props) {
   const finished = game.status === 'finished' || Boolean(game.result);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewView, setReviewView] = useState<ReviewFrame | null>(null);
-  const entitled = hasPlus('clips', props.entitled);
+  const entitled = hasPlus('clips', props.entitled) || props.founder === true;
   const freeLeft = entitled ? null : props.freeClipsLeft;
   const [homeArmed, setHomeArmed] = useState(false);
   useEffect(() => {
@@ -141,6 +151,8 @@ export function GameScreen(props: Props) {
           speakingId="speaking-opp"
           name={opp.name}
           badge={opp.badge}
+          rank={opp.rank}
+          plus={opp.plus}
           color={opp.color}
           ms={opp.ms}
           clockId={opp.clockId}
@@ -238,6 +250,9 @@ export function GameScreen(props: Props) {
             whiteName={game.whiteName}
             blackName={game.blackName}
             pieceSet={props.pieceSet}
+            clipMark={props.clipMark}
+            whiteRank={game.whiteRank || (youWhite && props.founder ? 'SHGM' : '')}
+            blackRank={game.blackRank || (!youWhite && props.founder ? 'SHGM' : '')}
             localStream={props.localStream}
             remoteStream={props.remoteStream}
             onClips={props.onClips}
@@ -263,6 +278,8 @@ export function GameScreen(props: Props) {
           speakingId="speaking-you"
           name={you.name}
           badge={you.badge}
+          rank={you.rank}
+          plus={you.plus}
           color={you.color}
           ms={you.ms}
           clockId={you.clockId}
@@ -348,6 +365,13 @@ export function GameScreen(props: Props) {
         {game.result ? (
           <div className="result" data-testid="game-result" data-result={game.result.reason} data-winner={game.result.winner ?? 'none'} data-reason={game.result.reason}>
             <h2>{youWon(game) ? tr('game.youWon') : game.result.winner ? tr('game.youLost') : resultLine(game.result)}</h2>
+            {game.result.reason !== 'abandoned' ? (
+              <WinProgressBar
+                wins={props.winResult?.gameId === game.id ? props.winResult.wins : (props.wins ?? 0)}
+                before={props.winResult?.gameId === game.id ? props.winResult.before : (props.wins ?? 0)}
+                founder={props.founder}
+              />
+            ) : null}
             <p>
               {resultLine(game.result)} · {reasonLabel(game.result.reason)}
             </p>
@@ -462,6 +486,8 @@ function PlayerStrip(props: {
   speakingId: string;
   name: string;
   badge: string;
+  rank?: string;
+  plus?: boolean;
   color: 'w' | 'b';
   ms: number;
   clockId: string;
@@ -481,8 +507,10 @@ function PlayerStrip(props: {
       <span className={props.color === 'w' ? 'avatar white' : 'avatar black'} aria-hidden="true" />
       <div className="who">
         <strong>
+          <RankBadge rank={props.rank} testId={`rank-${props.testId}`} />
           {props.badge ? <span className="name-badge">{props.badge}</span> : null}
           {props.name}
+          {props.plus ? <PlusMark /> : null}
         </strong>
         <span>
           {props.tag}

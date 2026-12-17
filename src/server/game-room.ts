@@ -4,7 +4,7 @@ import { canPossiblyCheckmate } from './material';
 
 const PROMOTIONS = new Set(['q', 'r', 'b', 'n']);
 
-export type Slot = { id: string; nickname: string; voice: VoiceMode; badge?: string };
+export type Slot = { id: string; nickname: string; voice: VoiceMode; badge?: string; rank?: string; plus?: boolean };
 
 export class GameRoom {
   readonly id: string;
@@ -18,6 +18,10 @@ export class GameRoom {
   blackName: string;
   whiteBadge = '';
   blackBadge = '';
+  whiteRank = '';
+  blackRank = '';
+  whitePlus = false;
+  blackPlus = false;
   whiteVoice: VoiceMode;
   blackVoice: VoiceMode;
   whiteMs: number;
@@ -75,6 +79,10 @@ export class GameRoom {
     this.blackName = opts.black.nickname;
     this.whiteBadge = opts.white.badge ?? '';
     this.blackBadge = opts.black.badge ?? '';
+    this.whiteRank = opts.white.rank ?? '';
+    this.blackRank = opts.black.rank ?? '';
+    this.whitePlus = opts.white.plus === true;
+    this.blackPlus = opts.black.plus === true;
     this.whiteVoice = opts.white.voice;
     this.blackVoice = opts.black.voice;
     this.whiteMs = opts.initialMs;
@@ -111,6 +119,16 @@ export class GameRoom {
   setClips(playerId: string, on: boolean) {
     if (playerId === this.whiteId) this.whiteClips = on;
     else if (playerId === this.blackId) this.blackClips = on;
+  }
+
+  setRank(playerId: string, rank: string) {
+    if (playerId === this.whiteId) this.whiteRank = rank;
+    else if (playerId === this.blackId) this.blackRank = rank;
+  }
+
+  setPlusMark(playerId: string, plus: boolean) {
+    if (playerId === this.whiteId) this.whitePlus = plus;
+    else if (playerId === this.blackId) this.blackPlus = plus;
   }
 
   setNickname(playerId: string, nickname: string, badge?: string) {
@@ -449,6 +467,10 @@ export class GameRoom {
       blackName: this.blackName,
       whiteBadge: this.whiteBadge,
       blackBadge: this.blackBadge,
+      whiteRank: this.whiteRank,
+      blackRank: this.blackRank,
+      whitePlus: this.whitePlus,
+      blackPlus: this.blackPlus,
       whiteMs: clocks.whiteMs,
       blackMs: clocks.blackMs,
       serverNow: now,

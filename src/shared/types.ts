@@ -46,6 +46,11 @@ export type GameView = {
   blackName: string;
   whiteBadge: string;
   blackBadge: string;
+  /** Win-tier code (YC/YJ/ITT/HGM) or the founder badge SHGM. Optional for older servers. */
+  whiteRank?: string;
+  blackRank?: string;
+  whitePlus?: boolean;
+  blackPlus?: boolean;
   whiteMs: number;
   blackMs: number;
   serverNow: number;
@@ -93,6 +98,8 @@ export type SessionInfo = {
   plus: boolean;
   /** `null` is unlimited (YapChess+). A number is how many free clips this device has left. */
   freeClipsLeft: number | null;
+  /** True when this session claimed the founder badge. */
+  founder?: boolean;
   flexWaitMs: number;
   graceMs: number;
   stats: LobbyStats;

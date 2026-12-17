@@ -11,7 +11,7 @@ export function renderPlusPage(input: {
 }): string {
   const locale = input.locale ?? 'en';
   const code = input.restoreCode
-    ? `<p>${esc(tLocale(locale, 'plus.otherBrowser'))}</p><p class="code" data-testid="restore-code-value">${esc(input.restoreCode)}</p>`
+    ? `<div class="restore-box" data-testid="restore-box"><p class="save"><strong>${esc(tLocale(locale, 'plus.saveCode'))}</strong></p><p class="code" data-testid="restore-code-value">${esc(input.restoreCode)}</p><p>${esc(tLocale(locale, 'plus.saveCodeBody'))}</p><p>${esc(tLocale(locale, 'plus.otherBrowser'))}</p></div>`
     : '';
   const until =
     input.status?.cancelAtPeriodEnd && input.status.currentPeriodEnd
@@ -28,6 +28,9 @@ export function renderPlusPage(input: {
   main { width: min(440px, calc(100% - 32px)); background: #241a30; border: 1px solid #d6ff4a; border-radius: 20px; padding: 24px; }
   h1 { font-size: 28px; margin: 0 0 8px; }
   p { line-height: 1.45; }
+  .restore-box { border: 3px solid #d6ff4a; border-radius: 16px; padding: 12px 16px; margin: 16px 0; background: #140e1c; }
+  .restore-box .save { font-size: 22px; margin: 0; color: #d6ff4a; }
+  .restore-box .code { font-size: 26px; font-weight: 700; text-align: center; border: 1px dashed #d6ff4a; }
   .code { font-family: ui-monospace, monospace; font-size: 18px; letter-spacing: 0.04em; background: #140e1c; padding: 12px; border-radius: 12px; word-break: break-all; direction: ltr; unicode-bidi: isolate; }
   a, button { color: #172000; background: #d6ff4a; border: 0; border-radius: 999px; padding: 10px 16px; font-weight: 700; text-decoration: none; display: inline-block; margin: 8px 8px 0 0; }
 </style></head>

@@ -12,6 +12,9 @@ type Input = {
   whiteName?: string;
   blackName?: string;
   pieceSet?: PieceSetId;
+  clipMark?: string;
+  whiteRank?: string;
+  blackRank?: string;
 };
 
 type ClipFile = { blob: Blob; mime: string; ext: string };
@@ -74,6 +77,9 @@ export function useClipRecorder(active: boolean, input: Input) {
         whiteName: snap.whiteName,
         blackName: snap.blackName,
         pieceSet: snap.pieceSet,
+        clipMark: snap.clipMark,
+        whiteRank: snap.whiteRank,
+        blackRank: snap.blackRank,
       });
     };
 

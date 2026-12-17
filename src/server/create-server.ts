@@ -414,6 +414,7 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, config: AppConfig, b
     socket.on('report', (payload: unknown) => guard(() => lobby.report(playerId as string, payload)));
     socket.on('reaction', (payload: unknown) => guard(() => lobby.reaction(playerId as string, payload)));
     socket.on('set_nickname', (payload: unknown) => guard(() => lobby.setNickname(playerId as string, payload)));
+    socket.on('set_wins', (payload: unknown) => guard(() => lobby.setWins(playerId as string, payload)));
     socket.on('feature_used', (payload: unknown) => guard(() => lobby.featureUsed(playerId as string, payload)));
     socket.on('clips', (payload: unknown) => guard(() => lobby.setClips(playerId as string, payload)));
     socket.on('clip_used', (_payload: unknown, ack?: unknown) => {

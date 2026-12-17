@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from 'react';
+import { CLIP_MARK_MAX, cleanClipMark } from './storage';
+import { copyText } from './share';
 import { hasMessageKey, type MessageKey } from '../shared/i18n';
 import { PLUS_PRICE_LABEL, type PlusStatus } from '../shared/plus';
 import { useI18n, useT } from './i18n';
@@ -7,6 +9,8 @@ type Props = {
   reason: MessageKey;
   status: PlusStatus;
   onClose: () => void;
+  clipMark?: string;
+  onClipMark?: (value: string) => void;
 };
 
 export function PlusOffer(props: Props) {
@@ -14,6 +18,9 @@ export function PlusOffer(props: Props) {
   const { locale } = useI18n();
   const [code, setCode] = useState('');
   const [message, setMessage] = useState('');
+  const [mark, setMark] = useState(props.clipMark ?? '');
+  const [markSaved, setMarkSaved] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const until =
     props.status.cancelAtPeriodEnd && props.status.currentPeriodEnd
       ? tr('plus.until', {
@@ -51,10 +58,37 @@ export function PlusOffer(props: Props) {
           <>
             <p>{tr('plus.unlocked')}</p>
             {until ? <p>{until}</p> : null}
-            {props.status.restoreCode ? (
-              <p>
-                {tr('plus.restoreLabel')} <code data-testid="restore-code-value">{props.status.restoreCode}</code>
-              </p>
+            {props.status.restoreCode ? <RestoreCodeBox code={props.status.restoreCode} copied={copiedCode} onCopied={() => setCopiedCode(true)} /> : null}
+            {props.onClipMark ? (
+              <form
+                className="restore-row"
+                data-testid="clip-mark-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const next = cleanClipMark(mark);
+                  setMark(next);
+                  props.onClipMark?.(next);
+                  setMarkSaved(true);
+                }}
+              >
+                <label>
+                  {tr('plus.markLabel')}
+                  <input
+                    data-testid="clip-mark"
+                    value={mark}
+                    maxLength={CLIP_MARK_MAX}
+                    autoComplete="off"
+                    onChange={(event) => {
+                      setMark(event.target.value);
+                      setMarkSaved(false);
+                    }}
+                  />
+                </label>
+                <small>{tr('plus.markHint')}</small>
+                <button type="submit" data-testid="clip-mark-save">
+                  {markSaved ? tr('plus.markSaved') : tr('plus.markSave')}
+                </button>
+              </form>
             ) : null}
             <form method="post" action="/api/plus/portal">
               <button type="submit" className="primary" data-testid="plus-portal">
@@ -64,6 +98,10 @@ export function PlusOffer(props: Props) {
           </>
         ) : (
           <>
+            <p className="plus-lead" data-testid="plus-lead">
+              <strong>{tr('plus.clipsFirst')}</strong>
+              <span>{tr('plus.clipsFirstBody')}</span>
+            </p>
             <p>{tr('plus.pitch', { price: PLUS_PRICE_LABEL })}</p>
             {props.status.checkout ? (
               <form method="post" action="/api/plus/checkout">
@@ -98,6 +136,26 @@ export function PlusOffer(props: Props) {
           {tr('plus.notNow')}
         </button>
       </div>
+    </div>
+  );
+}
+
+function RestoreCodeBox(props: { code: string; copied: boolean; onCopied: () => void }) {
+  const tr = useT();
+  return (
+    <div className="restore-box" data-testid="restore-box">
+      <strong>{tr('plus.saveCode')}</strong>
+      <code data-testid="restore-code-value">{props.code}</code>
+      <small>{tr('plus.saveCodeBody')}</small>
+      <button
+        type="button"
+        data-testid="restore-copy"
+        onClick={() => {
+          void copyText(props.code).then(() => props.onCopied());
+        }}
+      >
+        {props.copied ? tr('plus.copiedCode') : tr('plus.copyCode')}
+      </button>
     </div>
   );
 }

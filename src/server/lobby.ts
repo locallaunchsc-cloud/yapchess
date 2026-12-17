@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import { Chess } from 'chess.js';
 import { FREE_CLIPS, clampClipUsed, freeClipsLeft } from '../shared/clips';
 import { sanitizeBadge, type Badge } from '../shared/flair';
+import { rankForWins } from '../shared/wins';
+import { isFounderSecret } from './founder';
 import { randomNickname, sanitizeNickname } from '../shared/names';
 import { hasPlus } from '../shared/plus';
 import { parseSkill, skillCompatible, type SkillSeek } from '../shared/skill';
@@ -42,6 +44,8 @@ type Session = {
   socketId: string | null;
   nickname: string;
   badge: Badge;
+  rank: string;
+  founder: boolean;
   featuresUsed: Set<FeatureName>;
   connected: boolean;
   blocked: Set<string>;
@@ -313,6 +317,8 @@ export class Lobby {
     session.nickname = sanitizeNickname(body.nickname, session.nickname);
     if (hasPlus('flair', session.plus)) session.badge = sanitizeBadge(body.badge, session.badge);
     else session.badge = '';
+    if (isFounderSecret(body.founder)) session.founder = true;
+    session.rank = session.founder ? 'SHGM' : body.wins === undefined ? session.rank : rankForWins(cleanWinsIn(body.wins));
     if (session.socketId && session.socketId !== socketId) {
       replacedSocketId = session.socketId;
       this.bySocket.delete(session.socketId);
@@ -836,7 +842,7 @@ export class Lobby {
   setClips(playerId: string, payload: unknown) {
     const session = this.sessions.get(playerId);
     if (!session) return;
-    if (!session.plus && session.clipsUsed >= FREE_CLIPS) {
+    if (!this.unlimitedClips(session) && session.clipsUsed >= FREE_CLIPS) {
       this.send(session.id, 'error', { code: 'clips', key: 'plus.clips', message: 'Get YapChess+ for unlimited clips.' });
       this.flush();
       return;
@@ -854,7 +860,7 @@ export class Lobby {
   recordClip(playerId: string): { ok: boolean; freeClipsLeft: number | null } {
     const session = this.sessions.get(playerId);
     if (!session) return { ok: false, freeClipsLeft: 0 };
-    if (session.plus) return { ok: true, freeClipsLeft: null };
+    if (this.unlimitedClips(session)) return { ok: true, freeClipsLeft: null };
     if (session.clipsUsed >= FREE_CLIPS) return { ok: false, freeClipsLeft: 0 };
     const next = session.anon ? this.clips.increment(session.anon) : session.clipsUsed + 1;
     this.applyClipCount(session.anon, next, session);
@@ -866,7 +872,7 @@ export class Lobby {
     for (const session of this.sessions.values()) {
       if (anon ? session.anon !== anon : session !== only) continue;
       session.clipsUsed = Math.max(session.clipsUsed, used);
-      this.send(session.id, 'clips_left', { freeClipsLeft: freeClipsLeft(session.clipsUsed, session.plus) });
+      this.send(session.id, 'clips_left', { freeClipsLeft: this.unlimitedClips(session) ? null : freeClipsLeft(session.clipsUsed, session.plus) });
     }
     this.flush();
   }
@@ -907,6 +913,11 @@ export class Lobby {
         this.pushState(game);
       }
     }
+    const plusGame = this.gameOf(playerId);
+    if (plusGame) {
+      plusGame.setPlusMark(playerId, plus);
+      this.pushState(plusGame);
+    }
     this.send(session.id, 'plus', { entitled: plus });
     this.flush();
   }
@@ -933,6 +944,27 @@ export class Lobby {
     this.flush();
   }
 
+  private unlimitedClips(session: Session): boolean {
+    return session.plus || session.founder;
+  }
+
+  /** Client reports its stored win count; the server maps it to a badge. The founder badge wins. */
+  setWins(playerId: string, payload: unknown) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    const body = asRecord(payload);
+    if (isFounderSecret(body.founder)) session.founder = true;
+    const next = session.founder ? 'SHGM' : rankForWins(cleanWinsIn(body.wins));
+    if (next === session.rank) return;
+    session.rank = next;
+    const game = this.gameOf(playerId);
+    if (game) {
+      game.setRank(playerId, next);
+      this.pushState(game);
+    }
+    this.flush();
+  }
+
   private makeSession(nickname: unknown): Session {
     const session: Session = {
       id: crypto.randomUUID(),
@@ -940,6 +972,8 @@ export class Lobby {
       socketId: null,
       nickname: sanitizeNickname(nickname, randomNickname()),
       badge: '',
+      rank: '',
+      founder: false,
       featuresUsed: new Set(),
       connected: false,
       blocked: new Set(),
@@ -976,7 +1010,8 @@ export class Lobby {
       expired,
       resumed,
       plus: session.plus,
-      freeClipsLeft: freeClipsLeft(session.clipsUsed, session.plus),
+      freeClipsLeft: this.unlimitedClips(session) ? null : freeClipsLeft(session.clipsUsed, session.plus),
+      founder: session.founder,
       flexWaitMs: this.config.flexWaitMs,
       graceMs: this.config.graceMs,
       stats: this.stats(),
@@ -1150,8 +1185,8 @@ export class Lobby {
       timeControl: tc,
       initialMs: timeControlMs(tc),
       now: this.now(),
-      white: { id: white.id, nickname: white.nickname, voice: white.prefs.voice, badge: white.badge },
-      black: { id: black.id, nickname: black.nickname, voice: black.prefs.voice, badge: black.badge },
+      white: { id: white.id, nickname: white.nickname, voice: white.prefs.voice, badge: white.badge, rank: white.rank, plus: white.plus },
+      black: { id: black.id, nickname: black.nickname, voice: black.prefs.voice, badge: black.badge, rank: black.rank, plus: black.plus },
     });
     if (mode === 'invite') game.roomCode = a.inviteCode ?? b.inviteCode;
     if (white.clipsOn) game.setClips(white.id, true);
@@ -1710,6 +1745,10 @@ function cleanAnon(value: unknown): string {
   const trimmed = value.trim().slice(0, 80);
   if (!/^[A-Za-z0-9_-]{8,80}$/.test(trimmed)) return '';
   return trimmed;
+}
+
+function cleanWinsIn(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
 
 function clampReported(value: unknown): number {

@@ -42,6 +42,13 @@ import {
   loadSkill,
   loadSound,
   loadStreak,
+  loadWins,
+  countWinOnce,
+  loadFounderKey,
+  clearFounderKey,
+  captureFounderLink,
+  loadClipMark,
+  saveClipMark,
   patchNickname,
   saveAck,
   saveCountedVisit,
@@ -90,6 +97,14 @@ export function App() {
   const [stats, setStats] = useState<LobbyStats>(EMPTY_STATS);
   const [nickname, setNickname] = useState('');
   const [streak, setStreak] = useState(() => loadStreak());
+  const [wins, setWins] = useState(() => loadWins());
+  const winsRef = useRef(wins);
+  const [winResult, setWinResult] = useState<{ gameId: string; wins: number; before: number; won: boolean } | null>(null);
+  const [founder, setFounder] = useState(false);
+  const founderRef = useRef(false);
+  const [clipMark, setClipMark] = useState(() => loadClipMark());
+  const clipMarkRef = useRef(clipMark);
+  clipMarkRef.current = clipMark;
   const [timeControl, setTimeControl] = useState<TimeControlId>(initialPrefs.timeControl);
   const [voiceMode, setVoiceMode] = useState<VoiceMode>(initialPrefs.voice);
   const [soundOn, setSoundOn] = useState(() => loadSound());
@@ -156,6 +171,7 @@ export function App() {
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const streakKey = useRef<string | null>(null);
+  const winsKey = useRef<string | null>(null);
   const joinOnce = useRef(false);
   const beginRef = useRef<(action: Action) => void>(() => {});
   const leaveDeadRef = useRef<() => void>(() => {});
@@ -165,6 +181,10 @@ export function App() {
   const speakingYou = useSpeaking(localStream, 0);
   const speakingOpp = useSpeaking(remoteStream, remoteBump);
   const joinCode = useRef(joinCodeFromLocation()).current;
+  useState(() => {
+    captureFounderLink();
+    return 0;
+  });
 
   useEffect(() => {
     setSoundEnabled(loadSound());
@@ -213,6 +233,7 @@ export function App() {
       setPremove([]);
     }
     if (next.result) applyStreak(next);
+    if (next.result) applyWins(next);
   }
 
   function applyStreak(next: GameView) {
@@ -227,6 +248,26 @@ export function App() {
     const value = nextStreak(loadStreak(), outcome);
     saveStreak(value);
     setStreak(value);
+  }
+
+  function applyWins(next: GameView) {
+    if (!next.result || next.result.reason === 'abandoned') return;
+    const key = `${next.id}:${next.result.reason}`;
+    if (winsKey.current === key) return;
+    winsKey.current = key;
+    const won =
+      (next.result.winner === 'white' && next.yourColor === 'w') ||
+      (next.result.winner === 'black' && next.yourColor === 'b');
+    if (!won) {
+      const current = loadWins();
+      setWinResult({ gameId: next.id, wins: current, before: current, won: false });
+      return;
+    }
+    const counted = countWinOnce(next.id);
+    winsRef.current = counted.wins;
+    setWins(counted.wins);
+    setWinResult({ gameId: next.id, wins: counted.wins, before: counted.before, won: true });
+    socketRef.current?.emit('set_wins', { wins: counted.wins });
   }
 
   function startVoice(next: GameView, ice?: IceServer[]) {
@@ -434,6 +475,8 @@ export function App() {
         ...(localProfile.current.friendCode ? { friendCode: localProfile.current.friendCode } : {}),
         ...(anon ? { anon } : {}),
         ...(ref ? { ref } : {}),
+        wins: loadWins(),
+        ...(loadFounderKey() ? { founder: loadFounderKey() } : {}),
       });
     };
     socket.on('connect', () => {
@@ -455,7 +498,11 @@ export function App() {
       setFlexMs(info.flexWaitMs);
       setSessionReady(true);
       if (typeof info.plus === 'boolean') setPlus((current) => ({ ...current, entitled: info.plus }));
-      if (info.plus) applyFreeClips(true, null);
+      const isFounder = info.founder === true;
+      founderRef.current = isFounder;
+      setFounder(isFounder);
+      if (loadFounderKey() && info.founder === false) clearFounderKey();
+      if (info.plus || isFounder) applyFreeClips(true, null);
       else if (typeof info.freeClipsLeft === 'number') applyFreeClips(false, info.freeClipsLeft);
       if (info.testHooks) {
         window.__yap = { setFen: (fen: string) => socket.emit('test_set_fen', { fen }) };
@@ -672,7 +719,7 @@ export function App() {
     socket.on('plus', (payload: { entitled?: boolean }) => {
       const entitled = payload.entitled === true;
       if (entitled) setFreeClipsLeft(null);
-      else applyFreeClips(false, Math.max(0, FREE_CLIPS - loadClipUsed(anonId())));
+      else if (!founderRef.current) applyFreeClips(false, Math.max(0, FREE_CLIPS - loadClipUsed(anonId())));
       setPlus((current) => ({ ...current, entitled, restoreCode: entitled ? current.restoreCode : null }));
       void fetch('/api/plus', { credentials: 'same-origin' })
         .then((res) => (res.ok ? res.json() : null))
@@ -684,8 +731,10 @@ export function App() {
     socket.on('error', (payload: { code?: string; key?: string; message?: string }) => {
       const known = payload?.key && hasMessageKey(payload.key) ? payload.key : null;
       if (payload?.code === 'clips') {
-        setFreeClipsLeft(0);
-        saveClipUsed(anonId(), FREE_CLIPS);
+        if (!founderRef.current) {
+          setFreeClipsLeft(0);
+          saveClipUsed(anonId(), FREE_CLIPS);
+        }
         setUpgrade(known ?? 'plus.clips');
         return;
       }
@@ -921,6 +970,8 @@ export function App() {
           stats={stats}
           nickname={nickname}
           streak={streak}
+          wins={wins}
+          founder={founder}
           timeControl={timeControl}
           voice={voiceMode}
           soundOn={soundOn}
@@ -1041,6 +1092,10 @@ export function App() {
           premove={premove}
           pendingPromo={pendingPromo}
           streak={streak}
+          wins={wins}
+          winResult={winResult}
+          founder={founder}
+          clipMark={plus.entitled ? clipMark : ''}
           voiceLabel={voiceLabel(voicePhase, game)}
           needsTap={needsTap}
           muted={muted}
@@ -1144,7 +1199,16 @@ export function App() {
       ) : null}
       {upgrade ? (
         <Suspense fallback={null}>
-          <PlusOffer reason={upgrade} status={plus} onClose={() => setUpgrade(null)} />
+          <PlusOffer
+            reason={upgrade}
+            status={plus}
+            clipMark={clipMark}
+            onClipMark={(value) => {
+              setClipMark(value);
+              saveClipMark(value);
+            }}
+            onClose={() => setUpgrade(null)}
+          />
         </Suspense>
       ) : null}
       {friendsOpen && phase === 'lobby' ? (

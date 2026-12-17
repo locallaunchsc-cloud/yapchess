@@ -21,6 +21,9 @@ type Props = {
   whiteName: string;
   blackName: string;
   pieceSet: PieceSetId;
+  clipMark?: string;
+  whiteRank?: string;
+  blackRank?: string;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
   onClips: (on: boolean) => void;
@@ -51,6 +54,9 @@ export function ClipsPanel(props: Props) {
     whiteName: props.whiteName,
     blackName: props.blackName,
     pieceSet: props.pieceSet,
+    clipMark: props.clipMark,
+    whiteRank: props.whiteRank,
+    blackRank: props.blackRank,
   });
 
   function dismissIntro() {
