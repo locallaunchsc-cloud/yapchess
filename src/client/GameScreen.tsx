@@ -7,8 +7,12 @@ import { timeControlBlurb } from '../shared/time';
 import { EMOJIS, type GameView } from '../shared/types';
 import type { BoardThemeId } from './board-theme';
 import type { PieceSetId } from './pieces';
+import { homeDecision } from '../shared/home';
+import { freshLowTime, nextLowTime } from '../shared/low-time';
 import { Board } from './Board';
+import { HomeBar, HomeButton } from './HomeBar';
 import { useT } from './i18n';
+import { playCue } from './sfx';
 import { MicBannerSlot, OpponentMicSlot } from './MicBanner';
 import { MiniBoard } from './MiniBoard';
 import { Piece } from './pieces';
@@ -52,6 +56,7 @@ type Props = {
   onClearPremove: () => void;
   onMute: () => void;
   onNext: () => void;
+  onHome: () => void;
   onResign: () => void;
   onDraw: () => void;
   onAcceptDraw: () => void;
@@ -101,10 +106,22 @@ export function GameScreen(props: Props) {
   const [reviewView, setReviewView] = useState<ReviewFrame | null>(null);
   const entitled = hasPlus('clips', props.entitled);
   const freeLeft = entitled ? null : props.freeClipsLeft;
+  const [homeArmed, setHomeArmed] = useState(false);
   useEffect(() => {
     setReviewOpen(false);
     setReviewView(null);
-  }, [game.id]);
+    setHomeArmed(false);
+  }, [game.id, finished]);
+  useEffect(() => {
+    if (!homeArmed) return;
+    const id = window.setTimeout(() => setHomeArmed(false), 4000);
+    return () => window.clearTimeout(id);
+  }, [homeArmed]);
+  const pressHome = () => {
+    const decision = homeDecision({ live: !finished, armed: homeArmed });
+    setHomeArmed(decision.armed);
+    if (decision.leave) props.onHome();
+  };
   const yourTurn = !finished && game.turn === game.yourColor;
   const youSide = youWhite ? 'white' : 'black';
   const youOffered = game.drawOffer === youSide;
@@ -117,6 +134,7 @@ export function GameScreen(props: Props) {
     <main className="table" data-testid="game">
       <audio ref={props.remoteAudioRef} className="remote-audio" data-testid="remote-audio" playsInline />
       <section className="board-column">
+        <HomeBar armed={homeArmed} onHome={pressHome} />
         <PlayerStrip
           testId="player-opp"
           speakingId="speaking-opp"
@@ -244,6 +262,10 @@ export function GameScreen(props: Props) {
           clockId={you.clockId}
           active={yourTurn}
           running={game.clockRunning && yourTurn}
+          warn
+          initialMs={game.initialMs}
+          gameId={game.id}
+          over={finished}
           speaking={props.speakingYou}
           muted={props.muted}
           voice={game.yourVoice}
@@ -260,6 +282,7 @@ export function GameScreen(props: Props) {
           <button type="button" className="primary" data-testid="btn-next" onClick={props.onNext}>
             {tr('game.next')}
           </button>
+          {finished ? <HomeButton testId="btn-home-actions" onHome={props.onHome} /> : null}
           {game.yourVoice === 'voice' ? (
             <button type="button" className="ghost" data-testid="btn-mute" aria-pressed={props.muted} onClick={props.onMute}>
               {props.muted ? tr('game.unmute') : tr('game.mute')}
@@ -367,6 +390,7 @@ export function GameScreen(props: Props) {
               <button type="button" className="primary" data-testid="btn-rematch" onClick={props.onRematch} disabled={game.opponentLeft || !game.opponentConnected}>
                 {youRematch ? tr('game.rematchWait') : tr('game.rematch')}
               </button>
+              <HomeButton testId="btn-home-result" onHome={props.onHome} />
             </div>
             {reviewOpen ? (
               <Suspense fallback={null}>
@@ -441,6 +465,10 @@ function PlayerStrip(props: {
   muted: boolean;
   voice: 'voice' | 'listen';
   tag: string;
+  warn?: boolean;
+  initialMs?: number;
+  gameId?: string;
+  over?: boolean;
 }) {
   return (
     <div className={props.speaking ? 'player speaking' : 'player'} data-testid={props.testId} data-color={props.color}>
@@ -459,14 +487,49 @@ function PlayerStrip(props: {
       <span data-testid={props.speakingId} data-speaking={props.speaking ? '1' : '0'} className="sr">
         {props.speaking ? t('game.speaking') : t('game.quiet')}
       </span>
-      <Clock testId={props.clockId} ms={props.ms} running={props.running} active={props.active} />
+      <Clock
+        testId={props.clockId}
+        ms={props.ms}
+        running={props.running}
+        active={props.active}
+        warn={props.warn}
+        initialMs={props.initialMs}
+        gameId={props.gameId}
+        over={props.over}
+      />
     </div>
   );
 }
 
-function Clock({ testId, ms, running, active }: { testId: string; ms: number; running: boolean; active: boolean }) {
+function Clock({
+  testId,
+  ms,
+  running,
+  active,
+  warn = false,
+  initialMs = 0,
+  gameId = '',
+  over = false,
+}: {
+  testId: string;
+  ms: number;
+  running: boolean;
+  active: boolean;
+  warn?: boolean;
+  initialMs?: number;
+  gameId?: string;
+  over?: boolean;
+}) {
   const ref = useRef<HTMLSpanElement>(null);
   const base = useRef({ key: '', ms, at: performance.now() });
+  const track = useRef(freshLowTime());
+  const previous = useRef<number | null>(null);
+  const seenGame = useRef(gameId);
+  if (seenGame.current !== gameId) {
+    seenGame.current = gameId;
+    track.current = freshLowTime();
+    previous.current = null;
+  }
   const key = `${ms}:${running}`;
   if (base.current.key !== key) base.current = { key, ms, at: performance.now() };
   useEffect(() => {
@@ -480,11 +543,24 @@ function Clock({ testId, ms, running, active }: { testId: string; ms: number; ru
       const low = shown < 20_000;
       const nextClass = low ? 'clock low' : active ? 'clock live' : 'clock';
       if (el.className !== nextClass) el.className = nextClass;
+      if (warn) {
+        const decision = nextLowTime({
+          ms: shown,
+          previousMs: previous.current,
+          running,
+          over,
+          initialMs,
+          track: track.current,
+        });
+        track.current = decision.track;
+        if (running) previous.current = shown;
+        if (decision.cue) playCue(decision.cue);
+      }
       if (running) frame = requestAnimationFrame(paint);
     };
     paint();
     return () => cancelAnimationFrame(frame);
-  }, [ms, running, active]);
+  }, [ms, running, active, warn, initialMs, over, gameId]);
   const low = ms < 20_000;
   return (
     <span ref={ref} data-testid={testId} data-active={active ? '1' : '0'} className={low ? 'clock low' : active ? 'clock live' : 'clock'}>

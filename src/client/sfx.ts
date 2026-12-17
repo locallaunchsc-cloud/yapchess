@@ -1,3 +1,4 @@
+import type { LowTimeCue } from '../shared/low-time';
 import type { MoveSound } from '../shared/sounds';
 import { audioContext } from './audio';
 import { loadSound } from './storage';
@@ -60,6 +61,30 @@ const KITS: Record<MoveSound | 'end' | 'start', Tone[]> = {
     { freq: 233, dur: 0.28, type: 'triangle', gain: 0.05, delay: 0.24 },
   ],
 };
+
+/** Local playback only. The peer connection never sees this context's destination. */
+export function playCue(kind: LowTimeCue) {
+  if (typeof window !== 'undefined') window.__lastSound = kind;
+  if (!enabled) return;
+  let ctx: AudioContext;
+  try {
+    ctx = audioContext();
+  } catch {
+    return;
+  }
+  if (ctx.state !== 'running') return;
+  if (kind === 'minute') {
+    tone(ctx, { type: 'sine', freq: 880, dur: 0.09, gain: 0.05 });
+    tone(ctx, { type: 'sine', freq: 660, dur: 0.14, gain: 0.05, delay: 0.11 });
+    return;
+  }
+  if (kind === 'twenty') {
+    tone(ctx, { type: 'square', freq: 988, dur: 0.06, gain: 0.03 });
+    tone(ctx, { type: 'square', freq: 740, dur: 0.08, gain: 0.03, delay: 0.08 });
+    return;
+  }
+  tone(ctx, { type: 'square', freq: 1320, dur: 0.035, gain: 0.025 });
+}
 
 export function playSound(kind: MoveSound | 'end' | 'start') {
   if (typeof window !== 'undefined') window.__lastSound = kind;

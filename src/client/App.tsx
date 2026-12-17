@@ -139,6 +139,7 @@ export function App() {
   const sessionRef = useRef<SessionInfo | null>(null);
   const gameRef = useRef<GameView | null>(null);
   const voiceRef = useRef<VoiceSession | null>(null);
+  const homeRef = useRef(false);
   const signalQueueRef = useRef<SignalMessage[]>([]);
   const premoveRef = useRef<QueuedPremove | null>(null);
   const pendingMoveRef = useRef<MoveRequest | null>(null);
@@ -356,6 +357,7 @@ export function App() {
   }
 
   function begin(action: Action) {
+    homeRef.current = false;
     sendAction(action);
   }
   beginRef.current = begin;
@@ -372,6 +374,28 @@ export function App() {
     const id = anonId();
     const used = saveClipUsed(id, Math.max(loadClipUsed(id), FREE_CLIPS - left));
     setFreeClipsLeft(Math.max(0, FREE_CLIPS - used));
+  }
+
+  function goHome() {
+    homeRef.current = true;
+    voiceRef.current?.close();
+    voiceRef.current = null;
+    if (sessionRef.current?.testHooks) window.__voicePc = undefined;
+    gameRef.current = null;
+    setGame(null);
+    setOptimistic(null);
+    setPremove(null);
+    premoveRef.current = null;
+    pendingMoveRef.current = null;
+    overrideRef.current = null;
+    setPendingPromo(null);
+    setGraceUntil(null);
+    setReactions([]);
+    setOpponentMuted(false);
+    setSkillWait(null);
+    setInviteCode(null);
+    setPhase('lobby');
+    socketRef.current?.emit('home');
   }
 
   function leaveDeadGame() {
@@ -509,7 +533,14 @@ export function App() {
       setInviteCode(null);
       setPhase('lobby');
     });
+    socket.on('home', () => {
+      if (!homeRef.current) return;
+      setSkillWait(null);
+      setInviteCode(null);
+      setPhase('lobby');
+    });
     socket.on('matched', (payload: { game: GameView; freshVoice?: boolean; iceServers?: IceServer[] }) => {
+      homeRef.current = false;
       pendingMoveRef.current = null;
       premoveRef.current = null;
       setPremove(null);
@@ -524,6 +555,7 @@ export function App() {
       playSound('start');
     });
     socket.on('state', (payload: { game: GameView; iceServers?: IceServer[] }) => {
+      if (homeRef.current) return;
       const current = gameRef.current;
       const decision = shouldAdopt(current, payload.game, 'state');
       if (decision === 'ignore') return;
@@ -533,6 +565,7 @@ export function App() {
       if (!hadVoice) startVoiceRef.current(payload.game, payload.iceServers);
     });
     socket.on('moved', (payload: { game: GameView; san: string; flags: string; ply?: number; fen?: string; moveId?: string }) => {
+      if (homeRef.current) return;
       const current = gameRef.current;
       const incoming = {
         ...payload.game,
@@ -560,6 +593,7 @@ export function App() {
       setToast(t(moveReason(payload.reason)));
     });
     socket.on('clock', (payload: { whiteMs: number; blackMs: number; serverNow: number; clockRunning: boolean; turn: 'w' | 'b'; ply?: number; fen?: string }) => {
+      if (homeRef.current) return;
       const current = gameRef.current;
       if (!current || current.result) return;
       const decision = classifyClock(current, payload);
@@ -583,6 +617,7 @@ export function App() {
       });
     });
     socket.on('game_over', (payload: { game: GameView }) => {
+      if (homeRef.current) return;
       pendingMoveRef.current = null;
       premoveRef.current = null;
       setPremove(null);
@@ -983,6 +1018,7 @@ export function App() {
               : undefined
           }
           onCancel={() => socketRef.current?.emit('leave_queue')}
+          onHome={goHome}
         />
       ) : null}
       {phase === 'invite' ? (
@@ -1045,6 +1081,7 @@ export function App() {
             socketRef.current?.emit('voice_state', { muted: next });
           }}
           onNext={() => socketRef.current?.emit('next')}
+          onHome={goHome}
           onResign={() => {
             premoveRef.current = null;
             setPremove(null);

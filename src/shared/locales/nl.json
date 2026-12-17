@@ -218,6 +218,8 @@
   "game.saveImage": "Afbeelding opslaan",
   "game.rematchWait": "Wachten op revanche",
   "game.rematch": "Revanche",
+  "game.home": "Home",
+  "game.homeConfirm": "Spel verlaten?",
   "game.reviewStart": "Begin",
   "game.reviewBack": "Terug",
   "game.reviewForward": "Vooruit",

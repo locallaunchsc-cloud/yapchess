@@ -481,6 +481,36 @@ export class Lobby {
     this.flush();
   }
 
+  /**
+   * Leave the queue or the board and land back in the lobby.
+   * A game that is still going is resigned first. A finished game is only detached.
+   */
+  home(playerId: string) {
+    const session = this.sessions.get(playerId);
+    if (!session) return;
+    session.wantsQueue = false;
+    this.removeFromQueue(session.id);
+    if (session.inviteCode) {
+      this.invites.delete(session.inviteCode);
+      session.inviteCode = null;
+    }
+    if (session.gameId) {
+      const game = this.games.get(session.gameId);
+      if (game && !game.result) {
+        const ended = game.resign(playerId, this.now(), 'resignation');
+        if (ended.ok && !ended.already) this.onGameEnded(game);
+      }
+      if (game) this.markLeft(game, session);
+      else {
+        session.gameId = null;
+        session.color = null;
+      }
+    }
+    this.send(session.id, 'home', {});
+    this.broadcastStats(true);
+    this.flush();
+  }
+
   createInvite(playerId: string, payload: unknown = {}) {
     const session = this.sessions.get(playerId);
     if (!session) return;

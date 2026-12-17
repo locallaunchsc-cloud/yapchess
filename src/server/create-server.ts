@@ -385,6 +385,7 @@ function bindSockets(io: Server, lobby: Lobby, log: Logger, config: AppConfig, b
       }),
     );
     socket.on('leave_queue', () => guard(() => lobby.leaveQueue(playerId as string)));
+    socket.on('home', () => guard(() => lobby.home(playerId as string)));
     socket.on('invite_create', (payload: unknown) => guard(() => lobby.createInvite(playerId as string, payload)));
     socket.on('invite_cancel', () => guard(() => lobby.cancelInvite(playerId as string)));
     socket.on('invite_join', (payload: unknown) => guard(() => lobby.joinInvite(playerId as string, payload)));

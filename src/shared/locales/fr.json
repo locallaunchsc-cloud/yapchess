@@ -218,6 +218,8 @@
   "game.saveImage": "Sauver l’image",
   "game.rematchWait": "En attente de revanche",
   "game.rematch": "Revanche",
+  "game.home": "Accueil",
+  "game.homeConfirm": "Quitter la partie ?",
   "game.reviewStart": "Début",
   "game.reviewBack": "Retour",
   "game.reviewForward": "Avancer",

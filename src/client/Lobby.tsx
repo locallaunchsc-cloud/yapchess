@@ -6,6 +6,7 @@ import { TIME_CONTROLS } from '../shared/time';
 import type { LobbyStats, TimeControlId, VoiceMode } from '../shared/types';
 import type { BoardThemeId } from './board-theme';
 import type { PieceSetId } from './pieces';
+import { HomeBar } from './HomeBar';
 import { useI18n, useT } from './i18n';
 import { MicBannerSlot } from './MicBanner';
 import { MiniBoard } from './MiniBoard';
@@ -254,29 +255,34 @@ export function QueueScreen({
   label,
   detail,
   onCancel,
+  onHome,
   onRandom,
 }: {
   label: string;
   detail: string;
   onCancel: () => void;
+  onHome: () => void;
   onRandom?: () => void;
 }) {
   const tr = useT();
   return (
-    <main className="center-screen" data-testid="queue-screen">
-      <div className="pulse" aria-hidden="true" />
-      <h2>{label}</h2>
-      <p>{detail}</p>
-      <MicBannerSlot />
-      <div className="row">
-        {onRandom ? (
-          <button type="button" className="primary" data-testid="play-random" onClick={onRandom}>
-            {tr('queue.anyone')}
+    <main className="queue-screen" data-testid="queue-screen">
+      <HomeBar armed={false} onHome={onHome} />
+      <div className="queue-body">
+        <div className="pulse" aria-hidden="true" />
+        <h2>{label}</h2>
+        <p>{detail}</p>
+        <MicBannerSlot />
+        <div className="row">
+          {onRandom ? (
+            <button type="button" className="primary" data-testid="play-random" onClick={onRandom}>
+              {tr('queue.anyone')}
+            </button>
+          ) : null}
+          <button type="button" className="ghost" data-testid="cancel-queue" onClick={onCancel}>
+            {tr('queue.cancel')}
           </button>
-        ) : null}
-        <button type="button" className="ghost" data-testid="cancel-queue" onClick={onCancel}>
-          {tr('queue.cancel')}
-        </button>
+        </div>
       </div>
     </main>
   );
