@@ -186,7 +186,7 @@
   "game.theirMove": "Giliran mereka",
   "game.check": " · skak",
   "game.streak": " · rekor {n}",
-  "game.premove": "Premove {from}–{to}{promo} · ketuk untuk batal",
+  "game.premove": "✕ Batalkan premove {from}–{to}{promo}",
   "game.you": "Kamu",
   "game.stranger": "Orang asing",
   "game.listenOnly": " · dengar saja",

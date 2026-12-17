@@ -186,7 +186,7 @@
   "game.theirMove": "उनकी चाल",
   "game.check": " · शह",
   "game.streak": " · लकीर {n}",
-  "game.premove": "प्रीमूव {from}–{to}{promo} · रद्द करने के लिए टैप करो",
+  "game.premove": "✕ प्रीमूव रद्द करें {from}–{to}{promo}",
   "game.you": "तुम",
   "game.stranger": "अनजान",
   "game.listenOnly": " · सिर्फ सुन रहे",

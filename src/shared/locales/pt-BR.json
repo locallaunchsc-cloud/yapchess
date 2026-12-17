@@ -186,7 +186,7 @@
   "game.theirMove": "Vez deles",
   "game.check": " · xeque",
   "game.streak": " · sequência {n}",
-  "game.premove": "Premove {from}–{to}{promo} · toca pra cancelar",
+  "game.premove": "✕ Cancela o premove {from}–{to}{promo}",
   "game.you": "Você",
   "game.stranger": "Desconhecido",
   "game.listenOnly": " · só ouvindo",

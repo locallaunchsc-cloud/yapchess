@@ -189,7 +189,7 @@
   "game.theirMove": "دورهم",
   "game.check": " · كش",
   "game.streak": " · سلسلة {n}",
-  "game.premove": "Premove {from}–{to}{promo} · اضغط تلغي",
+  "game.premove": "✕ إلغاء الـ Premove {from}–{to}{promo}",
   "game.you": "أنت",
   "game.stranger": "غريب",
   "game.listenOnly": " · اسمع بس",

@@ -186,7 +186,7 @@
   "game.theirMove": "Ich ruch",
   "game.check": " · szach",
   "game.streak": " · seria {n}",
-  "game.premove": "Premove {from}–{to}{promo} · stuknij, żeby anulować",
+  "game.premove": "✕ Anuluj premove {from}–{to}{promo}",
   "game.you": "Ty",
   "game.stranger": "Obca osoba",
   "game.listenOnly": " · tylko słucha",

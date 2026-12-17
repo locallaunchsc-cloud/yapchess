@@ -175,6 +175,15 @@ export function GameScreen(props: Props) {
               onCancelPremove={props.onClearPremove}
             />
           </div>
+          {props.premove ? (
+            <button type="button" className="premove" data-testid="premove-banner" aria-live="polite" onClick={props.onClearPremove}>
+              {tr('game.premove', {
+                from: props.premove.from,
+                to: props.premove.to,
+                promo: props.premove.promotion ? `=${props.premove.promotion.toUpperCase()}` : '',
+              })}
+            </button>
+          ) : null}
           {props.reactions.map((item) => (
             <span key={item.id} className={item.yours ? 'floater you' : 'floater them'}>
               {item.emoji}
@@ -225,15 +234,6 @@ export function GameScreen(props: Props) {
           {game.inCheck && !finished ? tr('game.check') : ''}
           {props.streak > 0 ? tr('game.streak', { n: props.streak }) : ''}
         </p>
-        {props.premove ? (
-          <button type="button" className="premove" data-testid="premove-banner" onClick={props.onClearPremove}>
-            {tr('game.premove', {
-              from: props.premove.from,
-              to: props.premove.to,
-              promo: props.premove.promotion ? `=${props.premove.promotion.toUpperCase()}` : '',
-            })}
-          </button>
-        ) : null}
         <PlayerStrip
           testId="player-you"
           speakingId="speaking-you"

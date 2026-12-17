@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { Color } from '../shared/types';
 import { arrowPoints, squareCenter, toggleArrow, toggleMark, type Arrow } from './arrows';
 import { kingSquare, legalTargets, readBoard } from './chess-ui';
-import { pseudoTargets, shouldCancelPremove } from '../shared/premove';
+import { interpretBoardPointer, pseudoTargets, shouldCancelPremove, type BoardPointer } from '../shared/premove';
 import { Piece, type PieceSetId } from './pieces';
 
 type Props = {
@@ -75,7 +75,9 @@ export function Board({
     if (!premove) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || !shouldCancelPremove('escape', true)) return;
+      event.preventDefault();
       onCancelRef.current?.();
+      setSelected(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -89,16 +91,22 @@ export function Board({
     ? [...arrows, draft]
     : arrows;
 
-  function finish(from: string, to: string) {
-    if (from === to) return;
-    const allowed = ourTurn ? legalTargets(fen, from) : pseudoTargets(fen, from, yourColor);
-    if (!allowed.includes(to)) {
+  function squaresOf(square: string): string[] {
+    return ourTurn ? legalTargets(fen, square) : pseudoTargets(fen, square, yourColor);
+  }
+
+  function applyPointer(intent: BoardPointer) {
+    if (intent.type === 'cancel') {
+      onCancelRef.current?.();
       setSelected(null);
-      if (!ourTurn && shouldCancelPremove('illegal', Boolean(premove))) onCancelRef.current?.();
       return;
     }
-    onMoveRef.current(from, to);
-    setSelected(null);
+    if (intent.type === 'move') {
+      onMoveRef.current(intent.from, intent.to);
+      setSelected(null);
+      return;
+    }
+    if (intent.type === 'deselect') setSelected(null);
   }
 
   function squareAt(x: number, y: number) {
@@ -135,8 +143,18 @@ export function Board({
   function pointerDown(event: React.PointerEvent<HTMLButtonElement>, square: string) {
     if (event.button === 2) {
       event.preventDefault();
-      if (shouldCancelPremove('right', Boolean(premove))) {
-        onCancelRef.current?.();
+      const intent = interpretBoardPointer({
+        ourTurn,
+        queued: premove,
+        selected,
+        square,
+        button: 'secondary',
+        phase: 'down',
+        dragFrom: null,
+        allowed: [],
+      });
+      if (intent.type === 'cancel') {
+        applyPointer(intent);
         return;
       }
       beginAnnotate(square, event);
@@ -151,10 +169,22 @@ export function Board({
     const piece = pieces.get(square);
     const mine = piece?.color === yourColor;
     if (!mine) {
-      if (selected) finish(selected, square);
-      else if (!ourTurn && shouldCancelPremove('empty', Boolean(premove))) onCancelRef.current?.();
+      const allowed = selected ? squaresOf(selected) : [];
+      applyPointer(
+        interpretBoardPointer({
+          ourTurn,
+          queued: premove,
+          selected,
+          square,
+          button: 'primary',
+          phase: 'down',
+          dragFrom: null,
+          allowed,
+        }),
+      );
       return;
     }
+    const previously = selected;
     const origin = { x: event.clientX, y: event.clientY };
     setSelected(square);
     setDragging(square);
@@ -176,9 +206,36 @@ export function Board({
       stopDrag.current = null;
       setDragging(null);
       const distance = Math.hypot(pointer.clientX - origin.x, pointer.clientY - origin.y);
-      if (distance < 8) return;
+      if (distance < 8) {
+        const allowed = previously && previously !== square ? squaresOf(previously) : [];
+        applyPointer(
+          interpretBoardPointer({
+            ourTurn,
+            queued: premove,
+            selected: previously,
+            square,
+            button: 'primary',
+            phase: 'tap',
+            dragFrom: square,
+            allowed,
+          }),
+        );
+        return;
+      }
       const target = squareAt(pointer.clientX, pointer.clientY);
-      if (target) finish(square, target);
+      if (!target) return;
+      applyPointer(
+        interpretBoardPointer({
+          ourTurn,
+          queued: premove,
+          selected: previously,
+          square: target,
+          button: 'primary',
+          phase: 'drop',
+          dragFrom: square,
+          allowed: squaresOf(square),
+        }),
+      );
     };
     stopDrag.current?.();
     window.addEventListener('pointermove', move);

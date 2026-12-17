@@ -186,7 +186,7 @@
   "game.theirMove": "Their move",
   "game.check": " · check",
   "game.streak": " · streak {n}",
-  "game.premove": "Premove {from}–{to}{promo} · tap to cancel",
+  "game.premove": "✕ Cancel premove {from}–{to}{promo}",
   "game.you": "You",
   "game.stranger": "Stranger",
   "game.listenOnly": " · listen only",

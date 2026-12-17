@@ -16,7 +16,7 @@ import { chooseIce, shouldRestartVoice } from './ice';
 import { loadBoardTheme, saveBoardTheme, type BoardThemeId } from './board-theme';
 import { loadPieceSet, savePieceSet, type PieceSetId } from './pieces';
 import { isPromotion, playMove, type Promotion } from './chess-ui';
-import { premovePromotion, releasePremove } from '../shared/premove';
+import { clearPremoveQueue, queuedFromDrop, settlePremove, type QueuedPremove } from '../shared/premove';
 import { FriendsDrawer, type FriendRow } from './Friends';
 import { GameScreen } from './GameScreen';
 import { useT } from './i18n';
@@ -100,7 +100,7 @@ export function App() {
   const [skillWait, setSkillWait] = useState<SkillSeek | null>(null);
   const [game, setGame] = useState<GameView | null>(null);
   const [optimistic, setOptimistic] = useState<Optimistic | null>(null);
-  const [premove, setPremove] = useState<Premove | null>(null);
+  const [premove, setPremove] = useState<QueuedPremove | null>(null);
   const [pendingPromo, setPendingPromo] = useState<(Premove & { premove: boolean }) | null>(null);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [waitKind, setWaitKind] = useState<'queue' | 'join'>('queue');
@@ -140,7 +140,7 @@ export function App() {
   const gameRef = useRef<GameView | null>(null);
   const voiceRef = useRef<VoiceSession | null>(null);
   const signalQueueRef = useRef<SignalMessage[]>([]);
-  const premoveRef = useRef<Premove | null>(null);
+  const premoveRef = useRef<QueuedPremove | null>(null);
   const pendingMoveRef = useRef<MoveRequest | null>(null);
   const overrideRef = useRef<string | null>(null);
   const requestSyncRef = useRef<() => void>(() => {});
@@ -201,16 +201,17 @@ export function App() {
   }, [phase, remoteBump, game?.id]);
 
   function adopt(next: GameView) {
+    const sameGame = gameRef.current?.id === next.id;
     gameRef.current = next;
     setGame(next);
     setPhase('game');
     overrideRef.current = null;
     setOptimistic(null);
-    if (next.result) {
-      premoveRef.current = null;
+    if (!sameGame || next.result) {
+      premoveRef.current = clearPremoveQueue();
       setPremove(null);
-      applyStreak(next);
     }
+    if (next.result) applyStreak(next);
   }
 
   function applyStreak(next: GameView) {
@@ -254,21 +255,27 @@ export function App() {
   startVoiceRef.current = startVoice;
 
   function releaseQueuedPremove(next: GameView) {
-    const pending = premoveRef.current;
-    if (!pending || next.result || next.turn !== next.yourColor) return;
-    premoveRef.current = null;
-    setPremove(null);
-    const legal = releasePremove(next.fen, pending);
-    if (!legal) return;
-    const played = playMove(next.fen, legal.from, legal.to, legal.promotion);
+    // The socket subscribed once. The queue lives on the ref, never in that closure.
+    const decision = settlePremove({
+      queued: premoveRef.current,
+      fen: next.fen,
+      ply: next.ply,
+      turn: next.turn,
+      yourColor: next.yourColor,
+      over: Boolean(next.result),
+    });
+    premoveRef.current = decision.queued;
+    setPremove(decision.queued);
+    if (!decision.play) return;
+    const played = playMove(next.fen, decision.play.from, decision.play.to, decision.play.promotion);
     if (!played) return;
     overrideRef.current = played.fen;
-    setOptimistic({ fen: played.fen, from: legal.from, to: legal.to });
+    setOptimistic({ fen: played.fen, from: decision.play.from, to: decision.play.to });
     emitMoveRef.current({
       id: crypto.randomUUID(),
-      from: legal.from,
-      to: legal.to,
-      ...(legal.promotion ? { promotion: legal.promotion } : {}),
+      from: decision.play.from,
+      to: decision.play.to,
+      ...(decision.play.promotion ? { promotion: decision.play.promotion } : {}),
     });
   }
   releasePremoveRef.current = releaseQueuedPremove;
@@ -773,27 +780,36 @@ export function App() {
     }
   }
 
+  function rememberPremove(from: string, to: string, promotion?: string) {
+    const current = gameRef.current;
+    if (!current) return;
+    const seen = overrideRef.current ?? current.fen;
+    const next = queuedFromDrop(seen, from, to, current.yourColor, current.ply);
+    if (promotion) next.promotion = promotion;
+    premoveRef.current = next;
+    setPremove(next);
+  }
+
   function requestMove(from: string, to: string) {
     const current = gameRef.current;
-    if (!current || current.result || overrideRef.current) return;
-    const pre = current.turn !== current.yourColor;
-    const promoting = pre
-      ? premovePromotion(current.fen, from, to, current.yourColor)
-      : isPromotion(current.fen, from, to, current.yourColor);
-    if (promoting) {
-      setPendingPromo({ from, to, premove: pre });
+    if (!current || current.result) return;
+    const pre = overrideRef.current != null || current.turn !== current.yourColor;
+    if (pre) {
+      rememberPremove(from, to);
       return;
     }
-    commitMove(from, to, undefined, pre);
+    if (isPromotion(current.fen, from, to, current.yourColor)) {
+      setPendingPromo({ from, to, premove: false });
+      return;
+    }
+    commitMove(from, to, undefined, false);
   }
 
   function commitMove(from: string, to: string, promotion: string | undefined, pre: boolean) {
     const current = gameRef.current;
     if (!current || current.result) return;
-    if (pre || current.turn !== current.yourColor) {
-      const next = { from, to, promotion };
-      premoveRef.current = next;
-      setPremove(next);
+    if (pre || overrideRef.current || current.turn !== current.yourColor) {
+      rememberPremove(from, to, promotion);
       return;
     }
     const played = playMove(current.fen, from, to, promotion);
@@ -801,6 +817,8 @@ export function App() {
       setToast(t('move.illegal'));
       return;
     }
+    premoveRef.current = clearPremoveQueue();
+    setPremove(null);
     overrideRef.current = played.fen;
     setOptimistic({ fen: played.fen, from, to });
     emitMoveRef.current({ id: crypto.randomUUID(), from, to, ...(promotion ? { promotion } : {}) });
@@ -1011,7 +1029,7 @@ export function App() {
             if (pending?.premove) commitMove(pending.from, pending.to, 'q', true);
           }}
           onClearPremove={() => {
-            premoveRef.current = null;
+            premoveRef.current = clearPremoveQueue();
             setPremove(null);
           }}
           canAddFriend={Boolean(opponentProfile) && !friendsWithOpponent}

@@ -524,12 +524,17 @@ h2 { font-size: clamp(28px, 4vw, 40px); line-height: 1.05; }
 }
 .turn-label, .premove { width: 100%; text-align: center; }
 .premove {
-  background: transparent;
-  border: 1px dashed var(--violet);
-  color: var(--ink);
+  margin-top: 8px;
+  min-height: 44px;
+  background: #e85d4c;
+  color: #fff;
+  border: 0;
+  font-weight: 700;
   border-radius: 999px;
-  padding: 8px 12px;
+  padding: 10px 16px;
+  box-shadow: 0 8px 22px rgba(232, 93, 76, 0.38);
 }
+.premove:hover { filter: brightness(1.08); }
 .emojis, .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; width: 100%; }
 .emojis { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .emojis::-webkit-scrollbar { display: none; }

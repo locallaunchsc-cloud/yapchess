@@ -186,7 +186,7 @@
   "game.theirMove": "Sie sind dran",
   "game.check": " · Schach",
   "game.streak": " · Serie {n}",
-  "game.premove": "Premove {from}–{to}{promo} · tippen zum Abbrechen",
+  "game.premove": "✕ Premove abbrechen {from}–{to}{promo}",
   "game.you": "Du",
   "game.stranger": "Fremde Person",
   "game.listenOnly": " · nur zuhören",

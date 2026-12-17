@@ -186,7 +186,7 @@
   "game.theirMove": "Их ход",
   "game.check": " · шах",
   "game.streak": " · серия {n}",
-  "game.premove": "Премув {from}–{to}{promo} · нажми, чтобы отменить",
+  "game.premove": "✕ Отменить премув {from}–{to}{promo}",
   "game.you": "Ты",
   "game.stranger": "Незнакомец",
   "game.listenOnly": " · только слушает",

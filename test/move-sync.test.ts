@@ -7,6 +7,7 @@ describe('move snapshots', () => {
   it('applies the next ply and ignores a replay', () => {
     expect(shouldAdopt(local, { ...local, ply: 4, fen: 'fen-4' }, 'moved')).toBe('apply');
     expect(shouldAdopt(local, local, 'moved')).toBe('ignore');
+    expect(shouldAdopt(local, local, 'state')).toBe('ignore');
     expect(shouldAdopt(local, { ...local, ply: 2, fen: 'fen-2' }, 'moved')).toBe('ignore');
   });
 

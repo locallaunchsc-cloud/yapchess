@@ -186,7 +186,7 @@
   "game.theirMove": "Su turno",
   "game.check": " · jaque",
   "game.streak": " · racha {n}",
-  "game.premove": "Premove {from}–{to}{promo} · toca para cancelar",
+  "game.premove": "✕ Cancelar premove {from}–{to}{promo}",
   "game.you": "Tú",
   "game.stranger": "Desconocido",
   "game.listenOnly": " · solo escucha",

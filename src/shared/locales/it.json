@@ -186,7 +186,7 @@
   "game.theirMove": "Tocca a loro",
   "game.check": " · scacco",
   "game.streak": " · serie {n}",
-  "game.premove": "Premove {from}–{to}{promo} · tocca per annullare",
+  "game.premove": "✕ Annulla la premove {from}–{to}{promo}",
   "game.you": "Tu",
   "game.stranger": "Sconosciuto",
   "game.listenOnly": " · solo ascolto",

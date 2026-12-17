@@ -186,7 +186,7 @@
   "game.theirMove": "À eux",
   "game.check": " · échec",
   "game.streak": " · série {n}",
-  "game.premove": "Premove {from}–{to}{promo} · touche pour annuler",
+  "game.premove": "✕ Annuler le premove {from}–{to}{promo}",
   "game.you": "Toi",
   "game.stranger": "Inconnu",
   "game.listenOnly": " · écoute seule",

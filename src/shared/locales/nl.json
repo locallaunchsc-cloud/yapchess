@@ -186,7 +186,7 @@
   "game.theirMove": "Zij zijn aan zet",
   "game.check": " · schaak",
   "game.streak": " · reeks {n}",
-  "game.premove": "Premove {from}–{to}{promo} · tik om te annuleren",
+  "game.premove": "✕ Premove annuleren {from}–{to}{promo}",
   "game.you": "Jij",
   "game.stranger": "Vreemde",
   "game.listenOnly": " · alleen luisteren",
