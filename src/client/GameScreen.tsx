@@ -235,6 +235,9 @@ export function GameScreen(props: Props) {
             fen={reviewView?.fen ?? props.fen}
             lastMove={reviewView?.lastMove ?? props.lastMove}
             theme={props.theme}
+            whiteName={game.whiteName}
+            blackName={game.blackName}
+            pieceSet={props.pieceSet}
             localStream={props.localStream}
             remoteStream={props.remoteStream}
             onClips={props.onClips}

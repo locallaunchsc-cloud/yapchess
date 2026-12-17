@@ -1,3 +1,4 @@
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { Color } from '../shared/types';
 import { cburnettMarkup } from './cburnett-set';
 
@@ -141,4 +142,10 @@ function shape(type: string, stroke: string) {
       <rect x="11.5" y="36.4" width="22" height="3.6" rx="1" />
     </>
   );
+}
+
+/** The same piece drawing as the live board, as a standalone SVG document (for canvas clips). */
+export function pieceSvgDocument(color: Color, type: string, set: PieceSetId = DEFAULT_PIECE_SET): string {
+  const markup = renderToStaticMarkup(<Piece color={color} type={type} set={set} />);
+  return markup.includes('xmlns=') ? markup : markup.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
 }

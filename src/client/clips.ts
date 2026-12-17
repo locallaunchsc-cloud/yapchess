@@ -2,6 +2,7 @@ import { t } from '../shared/i18n';
 import { clampClipUsed } from '../shared/clips';
 import { BOARD_THEMES, type BoardThemeId } from './board-theme';
 import { readBoard } from './chess-ui';
+import { DEFAULT_PIECE_SET, pieceSvgDocument, type PieceSetId } from './pieces';
 
 const WINDOW_MS = 30_000;
 const LETTERS: Record<string, string> = { k: 'K', q: 'Q', r: 'R', b: 'B', n: 'N', p: 'P' };
@@ -40,25 +41,108 @@ export function clipParts(chunks: ClipChunk[], now: number, windowMs = WINDOW_MS
   return [header.blob, ...recent.map((chunk) => chunk.blob)];
 }
 
-export function paintClip(
-  canvas: HTMLCanvasElement,
-  input: { fen: string; lastMove: { from: string; to: string } | null; theme: BoardThemeId; host: string; now: number; animStart: number },
-) {
+export const CLIP_WIDTH = 1080;
+export const CLIP_HEIGHT = 1920;
+const BOARD_MARGIN = 72;
+
+type PieceImages = Map<string, HTMLImageElement>;
+const pieceImages: PieceImages = new Map();
+
+/** Load the board's own piece drawings into images the canvas can paint. */
+function pieceImage(color: string, type: string, set: PieceSetId): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
+  const key = `${set}${color}${type}`;
+  let img = pieceImages.get(key);
+  if (!img) {
+    img = new Image();
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(pieceSvgDocument(color === 'b' ? 'b' : 'w', type, set))}`;
+    pieceImages.set(key, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, weight: number, size: number): string {
+  let current = size;
+  ctx.font = `${weight} ${current}px sans-serif`;
+  while (current > 28 && ctx.measureText(text).width > maxWidth) {
+    current -= 2;
+    ctx.font = `${weight} ${current}px sans-serif`;
+  }
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let cut = text;
+  while (cut.length > 1 && ctx.measureText(`${cut}…`).width > maxWidth) cut = cut.slice(0, -1);
+  return `${cut}…`;
+}
+
+export type ClipPaintInput = {
+  fen: string;
+  lastMove: { from: string; to: string } | null;
+  theme: BoardThemeId;
+  host: string;
+  now: number;
+  animStart: number;
+  whiteName?: string;
+  blackName?: string;
+  pieceSet?: PieceSetId;
+};
+
+function drawNameRow(ctx: CanvasRenderingContext2D, color: 'w' | 'b', name: string, y: number, left: number, right: number) {
+  const dot = 22;
+  ctx.font = '700 58px sans-serif';
+  const label = fitText(ctx, name || (color === 'w' ? 'White' : 'Black'), right - left - dot * 2 - 28, 700, 58);
+  const width = ctx.measureText(label).width;
+  const total = dot * 2 + 28 + width;
+  const x = (CLIP_WIDTH - total) / 2;
+  ctx.beginPath();
+  ctx.arc(x + dot, y, dot, 0, Math.PI * 2);
+  ctx.fillStyle = color === 'w' ? '#fffaf3' : '#1a1224';
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#f7f1e8';
+  ctx.stroke();
+  ctx.fillStyle = '#f7f1e8';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + dot * 2 + 28, y + 2);
+}
+
+export function paintClip(canvas: HTMLCanvasElement, input: ClipPaintInput) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  const size = 640;
-  const bar = 44;
-  if (canvas.width !== size) canvas.width = size;
-  if (canvas.height !== size + bar) canvas.height = size + bar;
+  const W = CLIP_WIDTH;
+  const H = CLIP_HEIGHT;
+  if (canvas.width !== W) canvas.width = W;
+  if (canvas.height !== H) canvas.height = H;
   const theme = BOARD_THEMES.find((entry) => entry.id === input.theme) ?? BOARD_THEMES[0]!;
-  const sq = size / 8;
+  const set = input.pieceSet ?? DEFAULT_PIECE_SET;
+  const board = W - BOARD_MARGIN * 2;
+  const sq = board / 8;
+  const boardX = BOARD_MARGIN;
+  // Names sit at the top; the board is centered in the space left between them and the watermark.
+  const namesBottom = 400;
+  const watermarkY = H - 150;
+  const boardTop = Math.round(namesBottom + (watermarkY - 90 - namesBottom - board) / 2);
+
   ctx.fillStyle = '#1a1224';
-  ctx.fillRect(0, 0, size, size + bar);
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#b9a9c9';
+  ctx.font = '600 34px sans-serif';
+  ctx.fillText('BLACK', W / 2, 120);
+  drawNameRow(ctx, 'b', input.blackName ?? '', 190, BOARD_MARGIN, W - BOARD_MARGIN);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#b9a9c9';
+  ctx.font = '600 34px sans-serif';
+  ctx.fillText('WHITE', W / 2, 270);
+  drawNameRow(ctx, 'w', input.whiteName ?? '', 340, BOARD_MARGIN, W - BOARD_MARGIN);
+
   for (let rank = 8; rank >= 1; rank -= 1) {
     for (let file = 0; file < 8; file += 1) {
       const light = (file + rank) % 2 === 1;
       ctx.fillStyle = light ? theme.light : theme.dark;
-      ctx.fillRect(file * sq, (8 - rank) * sq, sq, sq);
+      ctx.fillRect(boardX + file * sq, boardTop + (8 - rank) * sq, sq, sq);
     }
   }
   const pieces = readBoard(input.fen);
@@ -76,15 +160,16 @@ export function paintClip(
   }
   for (const [square, piece] of pieces) {
     const origin = squareOrigin(square, sq);
-    drawPiece(ctx, piece.color, piece.type, origin.x, origin.y, sq);
+    drawPiece(ctx, piece.color, piece.type, boardX + origin.x, boardTop + origin.y, sq, set);
   }
-  if (moving) drawPiece(ctx, moving.color, moving.type, moving.x, moving.y, sq);
-  ctx.fillStyle = '#1a1224';
-  ctx.fillRect(0, size, size, bar);
+  if (moving) drawPiece(ctx, moving.color, moving.type, boardX + moving.x, boardTop + moving.y, sq, set);
+
   ctx.fillStyle = '#d6ff4a';
-  ctx.font = '600 18px sans-serif';
+  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`YapChess · ${input.host}`, 16, size + bar / 2);
+  const mark = `YapChess · ${input.host}`;
+  fitText(ctx, mark, W - BOARD_MARGIN * 2, 600, 44);
+  ctx.fillText(mark, W / 2, watermarkY);
 }
 
 function squareOrigin(square: string, sq: number) {
@@ -93,7 +178,21 @@ function squareOrigin(square: string, sq: number) {
   return { x: file * sq, y: (8 - rank) * sq };
 }
 
-function drawPiece(ctx: CanvasRenderingContext2D, color: string, type: string, x: number, y: number, sq: number) {
+function drawPiece(
+  ctx: CanvasRenderingContext2D,
+  color: string,
+  type: string,
+  x: number,
+  y: number,
+  sq: number,
+  set: PieceSetId,
+) {
+  const img = pieceImage(color, type, set);
+  if (img) {
+    ctx.drawImage(img, x, y, sq, sq);
+    return;
+  }
+  // Fallback while the drawing loads: the old letter disc.
   ctx.fillStyle = color === 'w' ? '#fffaf3' : '#1a1224';
   ctx.beginPath();
   ctx.arc(x + sq / 2, y + sq / 2, sq * 0.32, 0, Math.PI * 2);

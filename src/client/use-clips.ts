@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BoardThemeId } from './board-theme';
+import type { PieceSetId } from './pieces';
 import { clipsCapability, paintClip } from './clips';
 
 type Input = {
@@ -8,6 +9,9 @@ type Input = {
   fen: string;
   lastMove: { from: string; to: string } | null;
   theme: BoardThemeId;
+  whiteName?: string;
+  blackName?: string;
+  pieceSet?: PieceSetId;
 };
 
 type ClipFile = { blob: Blob; mime: string; ext: string };
@@ -67,6 +71,9 @@ export function useClipRecorder(active: boolean, input: Input) {
         host: typeof location === 'undefined' ? 'yapchess.onrender.com' : location.host,
         now,
         animStart: anim.current.start,
+        whiteName: snap.whiteName,
+        blackName: snap.blackName,
+        pieceSet: snap.pieceSet,
       });
     };
 

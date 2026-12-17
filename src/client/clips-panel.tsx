@@ -5,6 +5,7 @@ import { ClipDock } from './ClipDock';
 import { useT } from './i18n';
 import { clipIntroFresh, downloadClip, markClipIntroSeen, shareClip } from './clips';
 import { useClipRecorder } from './use-clips';
+import type { PieceSetId } from './pieces';
 
 type ClipFile = { blob: Blob; mime: string; ext: string };
 
@@ -17,6 +18,9 @@ type Props = {
   fen: string;
   lastMove: { from: string; to: string } | null;
   theme: BoardThemeId;
+  whiteName: string;
+  blackName: string;
+  pieceSet: PieceSetId;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
   onClips: (on: boolean) => void;
@@ -44,6 +48,9 @@ export function ClipsPanel(props: Props) {
     fen: props.fen,
     lastMove: props.lastMove,
     theme: props.theme,
+    whiteName: props.whiteName,
+    blackName: props.blackName,
+    pieceSet: props.pieceSet,
   });
 
   function dismissIntro() {
