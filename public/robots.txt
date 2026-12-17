@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /stats
+Disallow: /debug
+
+Sitemap: https://yapchess.onrender.com/sitemap.xml
