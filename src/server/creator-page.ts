@@ -136,22 +136,19 @@ export function renderCreatorPage(opts: { result?: ClaimResult; name?: string } 
 '<meta property="og:description" content="Share your YapChess link and earn 50% of YapChess+ every month they stay subscribed.">\n' +
 '<meta property="og:image" content="https://yapchess.onrender.com/og-v2.png">\n' +
 '<style>\n' +
-"@font-face{font-family:Outfit;src:url(/outfit-400.woff2) format('woff2');font-weight:400;font-display:swap}\n" +
-"@font-face{font-family:Outfit;src:url(/outfit-700.woff2) format('woff2');font-weight:700;font-display:swap}\n" +
-"@font-face{font-family:Syne;src:url(/syne-800.woff2) format('woff2');font-weight:800;font-display:swap}\n" +
 '*{box-sizing:border-box}\n' +
-'body{margin:0;background:#0e0b12;color:#f6f1ea;font-family:Outfit,"Noto Sans",sans-serif;line-height:1.5}\n' +
+'body{margin:0;background:#0e0b12;color:#f6f1ea;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Helvetica Neue",Helvetica,Arial,sans-serif;line-height:1.47;-webkit-font-smoothing:antialiased}\n' +
 'main{width:min(560px,calc(100% - 32px));margin:0 auto;padding:28px 0 48px}\n' +
-'.brand{font-family:Syne,Outfit,sans-serif;font-weight:800;font-size:26px;letter-spacing:-0.04em}\n' +
+'.brand{font-weight:600;font-size:22px;letter-spacing:-0.02em}\n' +
 '.brand span{color:#d6ff4a}\n' +
 '.kicker{color:#ff4d8d;font-weight:700;margin:22px 0 4px;text-transform:uppercase;letter-spacing:.08em;font-size:13px}\n' +
-'h1,h2{font-family:Syne,Outfit,sans-serif;font-weight:800;letter-spacing:-0.04em;margin:0}\n' +
-'h1{font-size:34px;line-height:1.08}\n' +
+'h1,h2{font-weight:600;letter-spacing:-0.02em;margin:0}\n' +
+'h1{font-size:34px;line-height:1.12;font-weight:700}\n' +
 'h2{font-size:20px;margin-bottom:8px}\n' +
 '.sub{color:#b7abbf;font-size:17px}\n' +
 '.card{background:#211a2e;border:1px solid #3a2e4d;border-radius:20px;padding:20px;margin-top:18px}\n' +
 '.deal{border-color:#d6ff4a}\n' +
-'.big{font-family:Syne,sans-serif;font-weight:800;font-size:44px;color:#d6ff4a;line-height:1;margin:4px 0}\n' +
+'.big{font-weight:700;font-size:48px;letter-spacing:-0.03em;color:#d6ff4a;line-height:1;margin:4px 0}\n' +
 'ol{padding-left:22px;margin:8px 0 0}li{margin:6px 0}\n' +
 'label{display:block;font-weight:700;margin-bottom:8px}\n' +
 '.linkrow{display:flex;gap:8px;flex-wrap:wrap}\n' +
