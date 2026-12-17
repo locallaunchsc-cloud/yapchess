@@ -716,9 +716,9 @@ h2 { font-size: clamp(28px, 4vw, 40px); line-height: 1.05; }
   width: 100%;
   display: grid;
   gap: 8px;
-  position: sticky;
-  bottom: calc(8px + env(safe-area-inset-bottom));
-  z-index: 8;
+  /* In normal flow under the board. A sticky dock floated up over the bottom
+     ranks on short iPhone screens, so taps there hit "Clip it" instead. */
+  padding-bottom: env(safe-area-inset-bottom);
 }
 .clip-it {
   width: 100%;
