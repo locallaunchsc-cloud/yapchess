@@ -29,6 +29,11 @@
     "stripe": "^22.6.2"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "@capacitor/splash-screen": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2",
     "@fontsource/outfit": "^5.2.8",
     "@fontsource/syne": "^5.2.7",
     "@playwright/test": "^1.57.0",
