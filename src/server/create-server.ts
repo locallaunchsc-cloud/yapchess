@@ -12,6 +12,7 @@ import { ClipAllowance } from './clip-allowance';
 import { Lobby } from './lobby';
 import { PlusBilling } from './billing';
 import { CreatorBook } from './creators';
+import { claimCreatorCode, RateLimiter, renderCreatorPage, wouldCreateCreatorCode } from './creator-page';
 import { DailyMetrics, renderStatsLogin, renderStatsPage, sealMatches, statsSeal, tokenMatches } from './metrics';
 import { readPlusCookie } from './plus-cookie';
 import { mountPlusRoutes } from './plus-routes';
@@ -200,6 +201,33 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
       });
     });
   }
+
+  // Public creator page: a creator enters their name and gets their own ?ref= link.
+  const creatorPerIp = new RateLimiter(10, 60 * 60 * 1000);
+  const creatorGlobalNew = new RateLimiter(200, 24 * 60 * 60 * 1000);
+  const creatorOrigin = (req: express.Request) =>
+    config.publicUrl || `${req.protocol}://${req.get('host') ?? 'yapchess.onrender.com'}`;
+  const sendCreatorPage = (res: express.Response, html: string, status = 200) => {
+    res.status(status).setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.type('html').send(html);
+  };
+  app.get(['/creator', '/creator/'], (_req, res) => {
+    sendCreatorPage(res, renderCreatorPage());
+  });
+  app.post(['/creator', '/creator/'], express.urlencoded({ extended: false, limit: '2kb' }), (req, res) => {
+    const name = typeof req.body?.name === 'string' ? req.body.name : '';
+    if (!creatorPerIp.allow(req.ip || 'unknown')) {
+      sendCreatorPage(res, renderCreatorPage({ result: { ok: false, reason: 'Too many tries. Please wait a bit and try again.' }, name }), 429);
+      return;
+    }
+    if (wouldCreateCreatorCode(creators, name) && !creatorGlobalNew.allow('all')) {
+      sendCreatorPage(res, renderCreatorPage({ result: { ok: false, reason: 'New creator links are paused for today. Please try again tomorrow.' }, name }), 429);
+      return;
+    }
+    const result = claimCreatorCode(creators, name, creatorOrigin(req));
+    sendCreatorPage(res, renderCreatorPage({ result, name }), result.ok ? 200 : 400);
+  });
 
   mountPlusRoutes(app, { billing, config, log });
   mountClient(app, config, log);
