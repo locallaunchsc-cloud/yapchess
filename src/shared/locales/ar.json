@@ -190,6 +190,7 @@
   "game.check": " · كش",
   "game.streak": " · سلسلة {n}",
   "game.premove": "✕ إلغاء الـ Premove {from}–{to}{promo}",
+  "game.premoves": "✕ إلغاء {count} من الـ Premove: {chain}",
   "game.you": "أنت",
   "game.stranger": "غريب",
   "game.listenOnly": " · اسمع بس",

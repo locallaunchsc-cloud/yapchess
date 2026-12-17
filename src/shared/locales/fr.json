@@ -187,6 +187,7 @@
   "game.check": " · échec",
   "game.streak": " · série {n}",
   "game.premove": "✕ Annuler le premove {from}–{to}{promo}",
+  "game.premoves": "✕ Annuler les {count} premoves : {chain}",
   "game.you": "Toi",
   "game.stranger": "Inconnu",
   "game.listenOnly": " · écoute seule",

@@ -3,9 +3,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
-import { legalTargets } from '../src/client/chess-ui';
+import { legalTargets, readBoard } from '../src/client/chess-ui';
 import {
+  appendPremove,
   clearPremoveQueue,
+  premoveChainLabel,
+  premoveHighlights,
+  previewFen,
+  settlePremoveQueue,
   interpretBoardPointer,
   normalizePremoveTarget,
   premovePromotion,
@@ -287,5 +292,170 @@ describe('premoves', () => {
     const body = source.slice(start, end);
     expect(body).not.toContain('overrideRef.current) return');
     expect(body).toContain('overrideRef.current != null || current.turn !== current.yourColor');
+  });
+});
+
+describe('multiple premoves', () => {
+  const play = (chess: Chess, from: string, to: string) => chess.move({ from, to });
+
+  // Black queues premoves from the starting position, while White is to move.
+  function blackQueue(moves: Array<[string, string]>): QueuedPremove[] {
+    let queue: QueuedPremove[] = [];
+    for (const [from, to] of moves) queue = appendPremove(queue, START, from, to, 'b', 0);
+    return queue;
+  }
+
+  const squares = (queue: readonly QueuedPremove[]) => queue.map((m) => `${m.from}${m.to}`);
+
+  it('appends each new premove and reads it against the board after the earlier ones', () => {
+    const queue = blackQueue([
+      ['g8', 'f6'],
+      ['f6', 'g4'],
+    ]);
+    expect(queue).toEqual([
+      { from: 'g8', to: 'f6', ply: 0 },
+      { from: 'f6', to: 'g4', ply: 0 },
+    ]);
+    // The knight is not on f6 yet on the real board, only after the first premove.
+    expect(readBoard(START).get('f6')).toBeUndefined();
+    expect(previewFen(START, queue.slice(0, 1), 'b').split(' ')[0]).toBe('rnbqkb1r/pppppppp/5n2/8/8/8/PPPPPPPP/RNBQKBNR');
+    expect(pseudoTargets(previewFen(START, queue.slice(0, 1), 'b'), 'f6', 'b')).toContain('g4');
+    expect(previewFen(START, queue, 'b').split(' ')[0]).toBe('rnbqkb1r/pppppppp/8/8/6n1/8/PPPPPPPP/RNBQKBNR');
+  });
+
+  it('previews castling and auto-queening in the chain', () => {
+    expect(previewFen(START, [{ from: 'e1', to: 'g1' }], 'w').split(' ')[0]).toBe(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQ1RK1',
+    );
+    const seventh = 'k7/4P3/8/8/8/8/8/4K3 b - - 0 1';
+    let chain = appendPremove([], seventh, 'e7', 'e8', 'w', 0);
+    chain = appendPremove(chain, seventh, 'e8', 'a8', 'w', 0);
+    expect(chain[0].promotion).toBe('q');
+    expect(chain[1]).toEqual({ from: 'e8', to: 'a8', ply: 0 });
+    expect(previewFen(seventh, chain.slice(0, 1), 'w').split(' ')[0]).toBe('k3Q3/8/8/8/8/8/8/4K3');
+  });
+
+  it('fires one premove at a time, keeps the rest, and does not fire twice on the same ply', () => {
+    const chess = new Chess();
+    let queue = blackQueue([
+      ['g8', 'f6'],
+      ['f6', 'g4'],
+      ['g4', 'h2'],
+    ]);
+    expect(squares(queue)).toEqual(['g8f6', 'f6g4', 'g4h2']);
+
+    // Clock tick / same-ply sync while White thinks: keep.
+    let d = settlePremoveQueue({ queued: queue, fen: chess.fen(), ply: 0, turn: 'w', yourColor: 'b', over: false });
+    expect(d.play).toBeNull();
+    expect(d.queued).toHaveLength(3);
+
+    // White plays e4: ply 1, black to move.
+    play(chess, 'e2', 'e4');
+    d = settlePremoveQueue({ queued: queue, fen: chess.fen(), ply: 1, turn: 'b', yourColor: 'b', over: false });
+    expect(d.play).toEqual({ from: 'g8', to: 'f6' });
+    expect(squares(d.queued)).toEqual(['f6g4', 'g4h2']);
+    expect(d.queued.every((m) => m.ply === 1)).toBe(true);
+    queue = d.queued;
+
+    // A repeat of the same snapshot while our premove is in flight must not fire the next one.
+    d = settlePremoveQueue({ queued: queue, fen: chess.fen(), ply: 1, turn: 'b', yourColor: 'b', over: false });
+    expect(d.play).toBeNull();
+    expect(d.queued).toHaveLength(2);
+
+    // Our premove confirmed (ply 2, white to move): keep.
+    play(chess, 'g8', 'f6');
+    d = settlePremoveQueue({ queued: queue, fen: chess.fen(), ply: 2, turn: 'w', yourColor: 'b', over: false });
+    expect(d.play).toBeNull();
+    expect(d.queued).toHaveLength(2);
+
+    // White plays Nc3: ply 3.
+    play(chess, 'b1', 'c3');
+    d = settlePremoveQueue({ queued: queue, fen: chess.fen(), ply: 3, turn: 'b', yourColor: 'b', over: false });
+    expect(d.play).toEqual({ from: 'f6', to: 'g4' });
+    expect(squares(d.queued)).toEqual(['g4h2']);
+    queue = d.queued;
+    play(chess, 'f6', 'g4'); // ply 4
+
+    play(chess, 'g1', 'f3'); // ply 5
+    d = settlePremoveQueue({ queued: queue, fen: chess.fen(), ply: 5, turn: 'b', yourColor: 'b', over: false });
+    expect(d.play).toEqual({ from: 'g4', to: 'h2' });
+    expect(d.queued).toEqual([]);
+  });
+
+  it('drops the whole remaining queue and plays nothing when the premove to fire is illegal', () => {
+    const chess = new Chess();
+    let queue = blackQueue([
+      ['e7', 'e5'],
+      ['e5', 'e4'],
+      ['b8', 'c6'],
+    ]);
+    expect(squares(queue)).toEqual(['e7e5', 'e5e4', 'b8c6']);
+
+    play(chess, 'e2', 'e4'); // ply 1
+    let d = settlePremoveQueue({ queued: queue, fen: chess.fen(), ply: 1, turn: 'b', yourColor: 'b', over: false });
+    expect(d.play).toEqual({ from: 'e7', to: 'e5' });
+    expect(squares(d.queued)).toEqual(['e5e4', 'b8c6']);
+    queue = d.queued;
+    play(chess, 'e7', 'e5'); // ply 2
+
+    // Illegal later premove: pretend White's reply makes e5-e4 impossible by removing the pawn.
+    const gone = new Chess(chess.fen());
+    play(gone, 'd2', 'd4'); // ply 3
+    play(gone, 'e5', 'd4'); // black takes instead, ply 4
+    play(gone, 'd1', 'd4'); // ply 5, black to move, no black pawn on e5
+    d = settlePremoveQueue({ queued: queue, fen: gone.fen(), ply: 5, turn: 'b', yourColor: 'b', over: false });
+    expect(d).toEqual({ queued: [], play: null });
+
+    // Illegal first premove drops everything too.
+    d = settlePremoveQueue({
+      queued: [
+        { from: 'e8', to: 'e6', ply: 0 },
+        { from: 'b8', to: 'c6', ply: 0 },
+      ],
+      fen: chess.fen(),
+      ply: 1,
+      turn: 'b',
+      yourColor: 'b',
+      over: false,
+    });
+    expect(d).toEqual({ queued: [], play: null });
+  });
+
+  it('clears the whole queue on game over and labels the chain', () => {
+    const queue: QueuedPremove[] = [
+      { from: 'g8', to: 'f6', ply: 0 },
+      { from: 'f6', to: 'g4', ply: 0 },
+    ];
+    expect(settlePremoveQueue({ queued: queue, fen: START, ply: 1, turn: 'b', yourColor: 'b', over: true })).toEqual({
+      queued: [],
+      play: null,
+    });
+    expect(premoveChainLabel(queue)).toBe('g8–f6, f6–g4');
+    expect(premoveHighlights(queue)).toEqual(new Set(['g8', 'f6', 'g4']));
+  });
+
+  it('cancels the whole queue when tapping any queued premove square, and right-click cancels', () => {
+    const queued = [
+      { from: 'g8', to: 'f6' },
+      { from: 'f6', to: 'g4' },
+    ];
+    const base = {
+      ourTurn: false,
+      queued,
+      selected: null,
+      square: 'g4',
+      button: 'primary' as const,
+      phase: 'down' as const,
+      dragFrom: null,
+      allowed: [],
+    };
+    expect(interpretBoardPointer(base)).toEqual({ type: 'cancel' });
+    expect(interpretBoardPointer({ ...base, phase: 'tap', square: 'g8', dragFrom: 'g8' })).toEqual({ type: 'cancel' });
+    expect(interpretBoardPointer({ ...base, button: 'secondary' })).toEqual({ type: 'cancel' });
+    expect(interpretBoardPointer({ ...base, queued: [], button: 'secondary' })).toEqual({ type: 'annotate' });
+    // Dragging the premoved knight onward chains instead of cancelling.
+    expect(
+      interpretBoardPointer({ ...base, phase: 'drop', dragFrom: 'f6', square: 'g4', allowed: ['g4', 'e4'] }),
+    ).toEqual({ type: 'move', from: 'f6', to: 'g4' });
   });
 });

@@ -6,6 +6,7 @@ import { hasPlus } from '../shared/plus';
 import { timeControlBlurb } from '../shared/time';
 import { EMOJIS, type GameView } from '../shared/types';
 import type { BoardThemeId } from './board-theme';
+import { premoveChainLabel } from '../shared/premove';
 import type { PieceSetId } from './pieces';
 import { homeDecision } from '../shared/home';
 import { freshLowTime, nextLowTime } from '../shared/low-time';
@@ -31,7 +32,7 @@ type Props = {
   game: GameView;
   fen: string;
   lastMove: { from: string; to: string } | null;
-  premove: Premove | null;
+  premove: readonly Premove[];
   pendingPromo: Promo | null;
   streak: number;
   voiceLabel: string;
@@ -184,7 +185,7 @@ export function GameScreen(props: Props) {
               turn={reviewView?.turn ?? game.turn}
               interactive={!finished && !props.pendingPromo && !reviewOpen}
               lastMove={reviewView?.lastMove ?? props.lastMove}
-              premove={reviewOpen ? null : props.premove}
+              premove={reviewOpen ? [] : props.premove}
               inCheck={reviewOpen ? false : game.inCheck}
               status={status}
               pieceSet={props.pieceSet}
@@ -193,13 +194,15 @@ export function GameScreen(props: Props) {
               onCancelPremove={props.onClearPremove}
             />
           </div>
-          {props.premove ? (
+          {props.premove.length > 0 ? (
             <button type="button" className="premove" data-testid="premove-banner" aria-live="polite" onClick={props.onClearPremove}>
-              {tr('game.premove', {
-                from: props.premove.from,
-                to: props.premove.to,
-                promo: props.premove.promotion ? `=${props.premove.promotion.toUpperCase()}` : '',
-              })}
+              {props.premove.length > 1
+                ? tr('game.premoves', { count: props.premove.length, chain: premoveChainLabel(props.premove) })
+                : tr('game.premove', {
+                    from: props.premove[0].from,
+                    to: props.premove[0].to,
+                    promo: props.premove[0].promotion ? `=${props.premove[0].promotion.toUpperCase()}` : '',
+                  })}
             </button>
           ) : null}
           {props.reactions.map((item) => (

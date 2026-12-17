@@ -187,6 +187,7 @@
   "game.check": " · check",
   "game.streak": " · streak {n}",
   "game.premove": "✕ Cancel premove {from}–{to}{promo}",
+  "game.premoves": "✕ Cancel {count} premoves: {chain}",
   "game.you": "You",
   "game.stranger": "Stranger",
   "game.listenOnly": " · listen only",

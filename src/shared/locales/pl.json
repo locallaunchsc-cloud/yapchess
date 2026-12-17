@@ -187,6 +187,7 @@
   "game.check": " · szach",
   "game.streak": " · seria {n}",
   "game.premove": "✕ Anuluj premove {from}–{to}{promo}",
+  "game.premoves": "✕ Anuluj premove ({count}): {chain}",
   "game.you": "Ty",
   "game.stranger": "Obca osoba",
   "game.listenOnly": " · tylko słucha",

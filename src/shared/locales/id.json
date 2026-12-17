@@ -187,6 +187,7 @@
   "game.check": " · skak",
   "game.streak": " · rekor {n}",
   "game.premove": "✕ Batalkan premove {from}–{to}{promo}",
+  "game.premoves": "✕ Batalkan {count} premove: {chain}",
   "game.you": "Kamu",
   "game.stranger": "Orang asing",
   "game.listenOnly": " · dengar saja",

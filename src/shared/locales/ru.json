@@ -187,6 +187,7 @@
   "game.check": " · шах",
   "game.streak": " · серия {n}",
   "game.premove": "✕ Отменить премув {from}–{to}{promo}",
+  "game.premoves": "✕ Отменить премувы ({count}): {chain}",
   "game.you": "Ты",
   "game.stranger": "Незнакомец",
   "game.listenOnly": " · только слушает",

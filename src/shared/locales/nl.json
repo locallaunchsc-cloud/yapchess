@@ -187,6 +187,7 @@
   "game.check": " · schaak",
   "game.streak": " · reeks {n}",
   "game.premove": "✕ Premove annuleren {from}–{to}{promo}",
+  "game.premoves": "✕ {count} premoves annuleren: {chain}",
   "game.you": "Jij",
   "game.stranger": "Vreemde",
   "game.listenOnly": " · alleen luisteren",

@@ -3,7 +3,16 @@ import { createPortal } from 'react-dom';
 import type { Color } from '../shared/types';
 import { arrowPoints, squareCenter, toggleArrow, toggleMark, type Arrow } from './arrows';
 import { kingSquare, legalTargets, readBoard } from './chess-ui';
-import { interpretBoardPointer, pseudoTargets, shouldCancelPremove, type BoardPointer } from '../shared/premove';
+import {
+  interpretBoardPointer,
+  premoveHighlights,
+  previewBoard,
+  previewFen,
+  pseudoTargets,
+  shouldCancelPremove,
+  type BoardPointer,
+  type PremoveSquares,
+} from '../shared/premove';
 import { Piece, type PieceSetId } from './pieces';
 
 type Props = {
@@ -13,7 +22,7 @@ type Props = {
   turn: Color;
   interactive: boolean;
   lastMove: { from: string; to: string } | null;
-  premove: { from: string; to: string } | null;
+  premove: readonly PremoveSquares[];
   inCheck: boolean;
   status: string;
   pieceSet?: PieceSetId;
@@ -37,7 +46,14 @@ export function Board({
   onMove,
   onCancelPremove,
 }: Props) {
-  const pieces = useMemo(() => readBoard(fen), [fen]);
+  // While premoves are queued, show the board as it would look after them, so the next
+  // premove can pick a piece up from where an earlier premove moved it.
+  const premoveFen = useMemo(() => previewFen(fen, premove, yourColor), [fen, premove, yourColor]);
+  const pieces = useMemo(
+    () => (premove.length > 0 ? previewBoard(fen, premove, yourColor) : readBoard(fen)),
+    [fen, premove, yourColor],
+  );
+  const premoveMarks = useMemo(() => premoveHighlights(premove), [premove]);
   const [selected, setSelected] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [marks, setMarks] = useState<string[]>([]);
@@ -68,11 +84,11 @@ export function Board({
   const ourTurn = turn === yourColor;
   const targets = useMemo(() => {
     if (!selected) return [];
-    return ourTurn ? legalTargets(fen, selected) : pseudoTargets(fen, selected, yourColor);
-  }, [selected, fen, ourTurn, yourColor]);
+    return ourTurn ? legalTargets(fen, selected) : pseudoTargets(premoveFen, selected, yourColor);
+  }, [selected, fen, premoveFen, ourTurn, yourColor]);
 
   useEffect(() => {
-    if (!premove) return;
+    if (premove.length === 0) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || !shouldCancelPremove('escape', true)) return;
       event.preventDefault();
@@ -81,7 +97,7 @@ export function Board({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [premove]);
+  }, [premove.length]);
 
   const files = orientation === 'w' ? 'abcdefgh' : 'hgfedcba';
   const ranks = orientation === 'w' ? '87654321' : '12345678';
@@ -92,7 +108,7 @@ export function Board({
     : arrows;
 
   function squaresOf(square: string): string[] {
-    return ourTurn ? legalTargets(fen, square) : pseudoTargets(fen, square, yourColor);
+    return ourTurn ? legalTargets(fen, square) : pseudoTargets(premoveFen, square, yourColor);
   }
 
   function applyPointer(intent: BoardPointer) {
@@ -276,7 +292,7 @@ export function Board({
               'sq',
               light ? 'light' : 'dark',
               lastMove?.from === square || lastMove?.to === square ? 'last' : '',
-              premove?.from === square || premove?.to === square ? 'pre' : '',
+              premoveMarks.has(square) ? 'pre' : '',
               selected === square ? 'selected' : '',
               isTarget ? 'target' : '',
               capture ? 'capture' : '',

@@ -187,6 +187,7 @@
   "game.check": " · scacco",
   "game.streak": " · serie {n}",
   "game.premove": "✕ Annulla la premove {from}–{to}{promo}",
+  "game.premoves": "✕ Annulla le {count} premove: {chain}",
   "game.you": "Tu",
   "game.stranger": "Sconosciuto",
   "game.listenOnly": " · solo ascolto",

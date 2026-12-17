@@ -187,6 +187,7 @@
   "game.check": " · शह",
   "game.streak": " · लकीर {n}",
   "game.premove": "✕ प्रीमूव रद्द करें {from}–{to}{promo}",
+  "game.premoves": "✕ {count} प्रीमूव रद्द करें: {chain}",
   "game.you": "तुम",
   "game.stranger": "अनजान",
   "game.listenOnly": " · सिर्फ सुन रहे",

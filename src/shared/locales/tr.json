@@ -187,6 +187,7 @@
   "game.check": " · şah",
   "game.streak": " · seri {n}",
   "game.premove": "✕ Premove iptal {from}–{to}{promo}",
+  "game.premoves": "✕ {count} premove iptal: {chain}",
   "game.you": "Sen",
   "game.stranger": "Yabancı",
   "game.listenOnly": " · sadece dinliyor",

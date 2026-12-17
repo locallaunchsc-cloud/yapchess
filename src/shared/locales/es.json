@@ -187,6 +187,7 @@
   "game.check": " · jaque",
   "game.streak": " · racha {n}",
   "game.premove": "✕ Cancelar premove {from}–{to}{promo}",
+  "game.premoves": "✕ Cancelar {count} premoves: {chain}",
   "game.you": "Tú",
   "game.stranger": "Desconocido",
   "game.listenOnly": " · solo escucha",

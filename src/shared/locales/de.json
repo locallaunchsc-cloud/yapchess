@@ -187,6 +187,7 @@
   "game.check": " · Schach",
   "game.streak": " · Serie {n}",
   "game.premove": "✕ Premove abbrechen {from}–{to}{promo}",
+  "game.premoves": "✕ {count} Premoves abbrechen: {chain}",
   "game.you": "Du",
   "game.stranger": "Fremde Person",
   "game.listenOnly": " · nur zuhören",

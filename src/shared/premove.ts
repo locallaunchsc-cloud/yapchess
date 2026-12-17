@@ -218,9 +218,21 @@ export type BoardPointer =
  * `selected` is the piece that was selected before this pointer went down.
  * `allowed` is the legal or pseudo-legal targets of the piece that would move.
  */
+function queuedSquares(queued: { from: string; to: string } | readonly { from: string; to: string }[] | null) {
+  if (!queued) return [];
+  return Array.isArray(queued) ? (queued as readonly { from: string; to: string }[]) : [queued as { from: string; to: string }];
+}
+
+function touchesQueue(
+  queued: { from: string; to: string } | readonly { from: string; to: string }[] | null,
+  square: string,
+): boolean {
+  return queuedSquares(queued).some((move) => move.from === square || move.to === square);
+}
+
 export function interpretBoardPointer(input: {
   ourTurn: boolean;
-  queued: { from: string; to: string } | null;
+  queued: { from: string; to: string } | readonly { from: string; to: string }[] | null;
   selected: string | null;
   square: string;
   button: 'primary' | 'secondary';
@@ -229,7 +241,7 @@ export function interpretBoardPointer(input: {
   allowed: readonly string[];
 }): BoardPointer {
   if (input.button === 'secondary') {
-    if (input.queued) return { type: 'cancel' };
+    if (queuedSquares(input.queued).length > 0) return { type: 'cancel' };
     return { type: 'annotate' };
   }
   if (input.phase === 'drop') {
@@ -242,7 +254,7 @@ export function interpretBoardPointer(input: {
     if (!input.ourTurn && input.selected && input.selected !== input.square && input.allowed.includes(input.square)) {
       return { type: 'move', from: input.selected, to: input.square };
     }
-    if (!input.ourTurn && input.queued && (input.square === input.queued.from || input.square === input.queued.to)) {
+    if (!input.ourTurn && touchesQueue(input.queued, input.square)) {
       return { type: 'cancel' };
     }
     return { type: 'select' };
@@ -250,10 +262,175 @@ export function interpretBoardPointer(input: {
   if (input.selected && input.allowed.includes(input.square)) {
     return { type: 'move', from: input.selected, to: input.square };
   }
-  if (!input.ourTurn && input.queued && (input.square === input.queued.from || input.square === input.queued.to)) {
+  if (!input.ourTurn && touchesQueue(input.queued, input.square)) {
     return { type: 'cancel' };
   }
   if (input.selected) return { type: 'deselect' };
-  if (!input.ourTurn && input.queued) return { type: 'cancel' };
+  if (!input.ourTurn && queuedSquares(input.queued).length > 0) return { type: 'cancel' };
   return { type: 'ignore' };
+}
+
+
+export type PremoveQueue = QueuedPremove[];
+
+const PREVIEW_FILES = 'abcdefgh';
+
+type PreviewPiece = { type: string; color: Color };
+
+function parsePlacement(fen: string): Map<string, PreviewPiece> {
+  const map = new Map<string, PreviewPiece>();
+  const rows = (fen.split(' ')[0] ?? '').split('/');
+  if (rows.length !== 8) return map;
+  for (let row = 0; row < 8; row += 1) {
+    let file = 0;
+    for (const ch of rows[row]) {
+      if (ch >= '1' && ch <= '8') {
+        file += Number(ch);
+        continue;
+      }
+      const square = `${PREVIEW_FILES[file]}${8 - row}`;
+      map.set(square, { type: ch.toLowerCase(), color: ch === ch.toUpperCase() ? 'w' : 'b' });
+      file += 1;
+    }
+  }
+  return map;
+}
+
+function placementFen(fen: string, board: Map<string, PreviewPiece>): string {
+  const parts = fen.split(' ');
+  const rows: string[] = [];
+  for (let rank = 8; rank >= 1; rank -= 1) {
+    let row = '';
+    let empty = 0;
+    for (let file = 0; file < 8; file += 1) {
+      const piece = board.get(`${PREVIEW_FILES[file]}${rank}`);
+      if (!piece) {
+        empty += 1;
+        continue;
+      }
+      if (empty) row += String(empty);
+      empty = 0;
+      row += piece.color === 'w' ? piece.type.toUpperCase() : piece.type;
+    }
+    if (empty) row += String(empty);
+    rows.push(row);
+  }
+  parts[0] = rows.join('/');
+  // A premove may "capture" a king. Put a missing king back on a free square so the
+  // preview stays a readable FEN; rays pass through pieces, so targets do not change.
+  for (const king of ['K', 'k']) {
+    if (parts[0].includes(king)) continue;
+    const chars = parts[0].split('');
+    for (let i = 0; i < chars.length; i += 1) {
+      if (chars[i] >= '1' && chars[i] <= '8') {
+        const n = Number(chars[i]);
+        chars.splice(i, 1, ...(n > 1 ? [String(n - 1), king] : [king]));
+        break;
+      }
+    }
+    parts[0] = chars.join('');
+  }
+  return parts.join(' ');
+}
+
+function applyPreviewMove(board: Map<string, PreviewPiece>, move: PremoveSquares, color: Color): void {
+  const piece = board.get(move.from);
+  if (!piece || piece.color !== color) return;
+  const moving: PreviewPiece = { ...piece };
+  const fromFile = move.from.charCodeAt(0) - 97;
+  const toFile = move.to.charCodeAt(0) - 97;
+  const rank = move.from[1];
+  board.delete(move.from);
+  if (piece.type === 'p' && fromFile !== toFile && !board.has(move.to)) {
+    board.delete(`${move.to[0]}${rank}`);
+  }
+  if (piece.type === 'p' && (move.to[1] === '8' || move.to[1] === '1')) {
+    moving.type = move.promotion && isPromotionPiece(move.promotion) ? move.promotion : 'q';
+  }
+  board.set(move.to, moving);
+  if (piece.type === 'k' && Math.abs(toFile - fromFile) === 2) {
+    if (move.to[0] === 'g') {
+      const rook = board.get(`h${rank}`);
+      board.delete(`h${rank}`);
+      if (rook) board.set(`f${rank}`, rook);
+    } else if (move.to[0] === 'c') {
+      const rook = board.get(`a${rank}`);
+      board.delete(`a${rank}`);
+      if (rook) board.set(`d${rank}`, rook);
+    }
+  }
+}
+
+/** The board as it would look after every queued premove, ignoring the opponent's replies. */
+export function previewBoard(fen: string, queue: readonly PremoveSquares[], color: Color): Map<string, PreviewPiece> {
+  const board = parsePlacement(fen);
+  for (const move of queue) applyPreviewMove(board, move, color);
+  return board;
+}
+
+export function previewFen(fen: string, queue: readonly PremoveSquares[], color: Color): string {
+  if (queue.length === 0) return fen;
+  return placementFen(fen, previewBoard(fen, queue, color));
+}
+
+/**
+ * Append a new premove. It is read against the board as it would look after the
+ * premoves already queued, so a piece can move on from where an earlier premove put it.
+ */
+export function appendPremove(
+  queue: readonly QueuedPremove[],
+  fen: string,
+  from: string,
+  to: string,
+  color: Color,
+  ply: number,
+  promotion?: string,
+): PremoveQueue {
+  const next = queuedFromDrop(previewFen(fen, queue, color), from, to, color, ply);
+  if (promotion) next.promotion = promotion;
+  return [...queue, next];
+}
+
+export type PremoveQueueDecision = {
+  queued: PremoveQueue;
+  play: { from: string; to: string; promotion?: Promotion } | null;
+};
+
+/**
+ * Queue version of settlePremove. When a later ply is this player's turn, only the
+ * first premove fires; the rest stay, re-armed on this ply so they wait for the
+ * opponent's next move. If the first is illegal, the whole queue is dropped.
+ */
+export function settlePremoveQueue(input: {
+  queued: readonly QueuedPremove[];
+  fen: string;
+  ply: number;
+  turn: Color;
+  yourColor: Color;
+  over: boolean;
+}): PremoveQueueDecision {
+  const queued = [...input.queued];
+  const first = queued[0];
+  if (!first || input.over) return { queued: [], play: null };
+  if (input.turn !== input.yourColor || input.ply <= first.ply) return { queued, play: null };
+  const play = releasePremove(input.fen, first);
+  if (!play) return { queued: [], play: null };
+  return { queued: queued.slice(1).map((item) => ({ ...item, ply: input.ply })), play };
+}
+
+/** Every square touched by the queued premoves, for highlighting. */
+export function premoveHighlights(queue: readonly PremoveSquares[]): Set<string> {
+  const out = new Set<string>();
+  for (const move of queue) {
+    out.add(move.from);
+    out.add(move.to);
+  }
+  return out;
+}
+
+/** e2–e4, g1–f3 … for the cancel control when more than one premove is queued. */
+export function premoveChainLabel(queue: readonly PremoveSquares[]): string {
+  return queue
+    .map((move) => `${move.from}–${move.to}${move.promotion ? `=${move.promotion.toUpperCase()}` : ''}`)
+    .join(', ');
 }

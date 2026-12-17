@@ -16,7 +16,7 @@ import { chooseIce, shouldRestartVoice } from './ice';
 import { loadBoardTheme, saveBoardTheme, type BoardThemeId } from './board-theme';
 import { loadPieceSet, savePieceSet, type PieceSetId } from './pieces';
 import { isPromotion, playMove, type Promotion } from './chess-ui';
-import { clearPremoveQueue, queuedFromDrop, settlePremove, type QueuedPremove } from '../shared/premove';
+import { appendPremove, settlePremoveQueue, type PremoveQueue } from '../shared/premove';
 import { FriendsDrawer, type FriendRow } from './Friends';
 import { GameScreen } from './GameScreen';
 import { useT } from './i18n';
@@ -100,7 +100,7 @@ export function App() {
   const [skillWait, setSkillWait] = useState<SkillSeek | null>(null);
   const [game, setGame] = useState<GameView | null>(null);
   const [optimistic, setOptimistic] = useState<Optimistic | null>(null);
-  const [premove, setPremove] = useState<QueuedPremove | null>(null);
+  const [premove, setPremove] = useState<PremoveQueue>([]);
   const [pendingPromo, setPendingPromo] = useState<(Premove & { premove: boolean }) | null>(null);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [waitKind, setWaitKind] = useState<'queue' | 'join'>('queue');
@@ -141,7 +141,7 @@ export function App() {
   const voiceRef = useRef<VoiceSession | null>(null);
   const homeRef = useRef(false);
   const signalQueueRef = useRef<SignalMessage[]>([]);
-  const premoveRef = useRef<QueuedPremove | null>(null);
+  const premoveRef = useRef<PremoveQueue>([]);
   const pendingMoveRef = useRef<MoveRequest | null>(null);
   const overrideRef = useRef<string | null>(null);
   const requestSyncRef = useRef<() => void>(() => {});
@@ -209,8 +209,8 @@ export function App() {
     overrideRef.current = null;
     setOptimistic(null);
     if (!sameGame || next.result) {
-      premoveRef.current = clearPremoveQueue();
-      setPremove(null);
+      premoveRef.current = [];
+      setPremove([]);
     }
     if (next.result) applyStreak(next);
   }
@@ -257,7 +257,7 @@ export function App() {
 
   function releaseQueuedPremove(next: GameView) {
     // The socket subscribed once. The queue lives on the ref, never in that closure.
-    const decision = settlePremove({
+    const decision = settlePremoveQueue({
       queued: premoveRef.current,
       fen: next.fen,
       ply: next.ply,
@@ -384,8 +384,8 @@ export function App() {
     gameRef.current = null;
     setGame(null);
     setOptimistic(null);
-    setPremove(null);
-    premoveRef.current = null;
+    setPremove([]);
+    premoveRef.current = [];
     pendingMoveRef.current = null;
     overrideRef.current = null;
     setPendingPromo(null);
@@ -404,8 +404,8 @@ export function App() {
     gameRef.current = null;
     setGame(null);
     setOptimistic(null);
-    setPremove(null);
-    premoveRef.current = null;
+    setPremove([]);
+    premoveRef.current = [];
     pendingMoveRef.current = null;
     overrideRef.current = null;
     setPendingPromo(null);
@@ -542,8 +542,8 @@ export function App() {
     socket.on('matched', (payload: { game: GameView; freshVoice?: boolean; iceServers?: IceServer[] }) => {
       homeRef.current = false;
       pendingMoveRef.current = null;
-      premoveRef.current = null;
-      setPremove(null);
+      premoveRef.current = [];
+      setPremove([]);
       setPendingPromo(null);
       setGraceUntil(null);
       setReactions([]);
@@ -588,8 +588,8 @@ export function App() {
       pendingMoveRef.current = null;
       overrideRef.current = null;
       setOptimistic(null);
-      premoveRef.current = null;
-      setPremove(null);
+      premoveRef.current = [];
+      setPremove([]);
       setToast(t(moveReason(payload.reason)));
     });
     socket.on('clock', (payload: { whiteMs: number; blackMs: number; serverNow: number; clockRunning: boolean; turn: 'w' | 'b'; ply?: number; fen?: string }) => {
@@ -619,8 +619,8 @@ export function App() {
     socket.on('game_over', (payload: { game: GameView }) => {
       if (homeRef.current) return;
       pendingMoveRef.current = null;
-      premoveRef.current = null;
-      setPremove(null);
+      premoveRef.current = [];
+      setPremove([]);
       setPendingPromo(null);
       setGraceUntil(null);
       adopt(payload.game);
@@ -819,8 +819,8 @@ export function App() {
     const current = gameRef.current;
     if (!current) return;
     const seen = overrideRef.current ?? current.fen;
-    const next = queuedFromDrop(seen, from, to, current.yourColor, current.ply);
-    if (promotion) next.promotion = promotion;
+    // Append: later premoves are read against the board after the earlier ones.
+    const next = appendPremove(premoveRef.current, seen, from, to, current.yourColor, current.ply, promotion);
     premoveRef.current = next;
     setPremove(next);
   }
@@ -852,8 +852,8 @@ export function App() {
       setToast(t('move.illegal'));
       return;
     }
-    premoveRef.current = clearPremoveQueue();
-    setPremove(null);
+    premoveRef.current = [];
+    setPremove([]);
     overrideRef.current = played.fen;
     setOptimistic({ fen: played.fen, from, to });
     emitMoveRef.current({ id: crypto.randomUUID(), from, to, ...(promotion ? { promotion } : {}) });
@@ -1065,8 +1065,8 @@ export function App() {
             if (pending?.premove) commitMove(pending.from, pending.to, 'q', true);
           }}
           onClearPremove={() => {
-            premoveRef.current = clearPremoveQueue();
-            setPremove(null);
+            premoveRef.current = [];
+            setPremove([]);
           }}
           canAddFriend={Boolean(opponentProfile) && !friendsWithOpponent}
           onAddFriend={() => {
@@ -1083,16 +1083,16 @@ export function App() {
           onNext={() => socketRef.current?.emit('next')}
           onHome={goHome}
           onResign={() => {
-            premoveRef.current = null;
-            setPremove(null);
+            premoveRef.current = [];
+            setPremove([]);
             socketRef.current?.emit('resign');
           }}
           onDraw={() => socketRef.current?.emit('offer_draw')}
           onAcceptDraw={() => socketRef.current?.emit('respond_draw', { accept: true })}
           onDeclineDraw={() => socketRef.current?.emit('respond_draw', { accept: false })}
           onRematch={() => {
-            premoveRef.current = null;
-            setPremove(null);
+            premoveRef.current = [];
+            setPremove([]);
             socketRef.current?.emit('rematch');
           }}
           onReaction={(emoji) => socketRef.current?.emit('reaction', { emoji })}
