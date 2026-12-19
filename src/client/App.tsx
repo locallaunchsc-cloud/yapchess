@@ -21,7 +21,7 @@ import { FriendsDrawer, type FriendRow } from './Friends';
 import { GameScreen } from './GameScreen';
 import { useT } from './i18n';
 import { MicUiProvider } from './MicBanner';
-import { AgeGate, Explainer } from './gates';
+import { loadRecent, opponentKey, previousMeetings, recordRecent, type RecentGame } from './history';
 import { bannerKind, micIsLive, opponentMicOff, voiceForMatch, type MicKind } from './mic';
 import './global';
 import { InviteScreen, Lobby, QueueScreen } from './Lobby';
@@ -33,7 +33,6 @@ import {
   anonId,
   hasAck,
   hasCountedVisit,
-  hasIntro,
   loadBadge,
   joinCodeFromLocation,
   loadIdentity,
@@ -100,7 +99,13 @@ export function App() {
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const [showAge, setShowAge] = useState(() => !hasAck());
-  const [showIntro, setShowIntro] = useState(() => !hasIntro());
+  const [showIntro] = useState(false);
+  const [recent, setRecent] = useState<RecentGame[]>(() => loadRecent());
+  const recentRef = useRef(recent);
+  recentRef.current = recent;
+  const [meetNote, setMeetNote] = useState<string | null>(null);
+  const oppProfileRef = useRef<string | null>(null);
+  const notedGameRef = useRef<string | null>(null);
   const [stats, setStats] = useState<LobbyStats>(EMPTY_STATS);
   const [nickname, setNickname] = useState('');
   const [streak, setStreak] = useState(() => loadStreak());
@@ -252,6 +257,7 @@ export function App() {
 
   function adopt(next: GameView) {
     const sameGame = gameRef.current?.id === next.id;
+    if (!sameGame) setMeetNote(null);
     gameRef.current = next;
     setGame(next);
     setPhase('game');
@@ -263,6 +269,39 @@ export function App() {
     }
     if (next.result) applyStreak(next);
     if (next.result) applyWins(next);
+    if (next.result) recordFinished(next);
+    else noteMeeting(next);
+  }
+
+  function opponentNameOf(view: GameView): string {
+    return view.yourColor === 'w' ? view.blackName : view.whiteName;
+  }
+
+  function recordFinished(view: GameView) {
+    if (!view.result || view.result.reason === 'abandoned') return;
+    const name = opponentNameOf(view);
+    const opponentId = oppProfileRef.current ?? '';
+    const result = !view.result.winner ? 'draw' : view.result.winner === (view.yourColor === 'w' ? 'white' : 'black') ? 'win' : 'loss';
+    setRecent(
+      recordRecent({
+        gameId: view.id,
+        key: opponentKey(opponentId, name),
+        opponentId,
+        name,
+        result,
+        timeControl: view.timeControl,
+        at: Date.now(),
+      }),
+    );
+  }
+
+  function noteMeeting(view: GameView | null) {
+    if (!view || view.result || notedGameRef.current === view.id) return;
+    const key = opponentKey(oppProfileRef.current, opponentNameOf(view));
+    const h2h = previousMeetings(recentRef.current, key, view.id);
+    if (h2h.played === 0) return;
+    notedGameRef.current = view.id;
+    setMeetNote(t('meet.again', { n: h2h.played, w: h2h.wins, l: h2h.losses, d: h2h.draws }));
   }
 
   function applyStreak(next: GameView) {
@@ -597,6 +636,8 @@ export function App() {
       setFriendRows(Array.isArray(payload?.friends) ? payload.friends : []);
       setIncoming(Array.isArray(payload?.incoming) ? payload.incoming : []);
       setOpponentProfile(payload?.opponentId ?? null);
+      oppProfileRef.current = payload?.opponentId ?? null;
+      noteMeeting(gameRef.current);
       setFriendsWithOpponent(payload?.friendsWithOpponent === true);
     });
     socket.on('friend_toast', (payload: { key?: string; name?: string }) => {
@@ -1051,22 +1092,6 @@ export function App() {
           {tr('banner.restarting')}
         </div>
       ) : null}
-      {showAge ? (
-        <AgeGate
-          onAccept={() => {
-            saveAck();
-            setShowAge(false);
-          }}
-        />
-      ) : null}
-      {!showAge && showIntro ? (
-        <Explainer
-          onDone={() => {
-            saveIntro();
-            setShowIntro(false);
-          }}
-        />
-      ) : null}
       {phase === 'boot' ? <Splash /> : null}
       {phase === 'lobby' ? (
         <Lobby
@@ -1145,6 +1170,20 @@ export function App() {
           totals={totals}
           onFriends={() => setFriendsOpen(true)}
           liveGames={liveGames}
+          needsAck={showAge}
+          onAck={() => {
+            saveAck();
+            saveIntro();
+            setShowAge(false);
+          }}
+          recent={recent}
+          friends={friendRows}
+          onChallenge={(playerId) => {
+            const prefs = prefsRef.current;
+            const voice = voiceForMatch(prefs.voice, micIsLive(localStreamRef.current, mutedRef.current));
+            socketRef.current?.emit('friend_challenge', { playerId, timeControl: prefs.timeControl, voice });
+          }}
+          onAddFriend={(playerId) => socketRef.current?.emit('friend_add', { playerId })}
           onWatch={(id) => {
             spectatingRef.current = id;
             const voice = new SpectatorVoice({
@@ -1412,6 +1451,14 @@ export function App() {
               {tr('friends.decline')}
             </button>
           </span>
+        </div>
+      ) : null}
+      {meetNote && phase === 'game' ? (
+        <div className="meet-note" data-testid="meet-note" role="status">
+          <span>{meetNote}</span>
+          <button type="button" className="texty" aria-label="Dismiss" onClick={() => setMeetNote(null)}>
+            ×
+          </button>
         </div>
       ) : null}
       {toast ? (

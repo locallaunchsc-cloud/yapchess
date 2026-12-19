@@ -255,32 +255,6 @@ export function GameScreen(props: Props) {
             </div>
           ) : null}
         </div>
-        <Suspense fallback={null}>
-          <ClipsPanel
-            gameId={game.id}
-            yourClips={game.yourClips}
-            opponentClips={game.opponentClips}
-            entitled={entitled}
-            freeLeft={freeLeft}
-            fen={reviewView?.fen ?? props.fen}
-            lastMove={reviewView?.lastMove ?? props.lastMove}
-            theme={props.theme}
-            whiteName={game.whiteName}
-            blackName={game.blackName}
-            pieceSet={props.pieceSet}
-            clipMark={props.clipMark}
-            supporter={props.plusSupporter === true}
-            whiteRank={game.whiteRank || (youWhite && props.founder ? 'SHGM' : '')}
-            blackRank={game.blackRank || (!youWhite && props.founder ? 'SHGM' : '')}
-            localStream={props.localStream}
-            remoteStream={props.remoteStream}
-            onClips={props.onClips}
-            onFeature={props.onFeature}
-            onFreeClip={props.onFreeClip}
-            onClipSaved={props.onClipSaved}
-            onPlus={props.onPlus}
-          />
-        </Suspense>
         {reviewView?.san ? (
           <p className="turn-label" data-testid="review-label" data-label={reviewView.label ?? ''}>
             {reviewView.san}
@@ -317,6 +291,13 @@ export function GameScreen(props: Props) {
           voice={game.yourVoice}
           tag={tr('game.you')}
         />
+        {props.needsTap ? (
+          <button type="button" className="primary" data-testid="tap-audio" onClick={props.onTapAudio}>
+            {tr('game.tapHear')}
+          </button>
+        ) : null}
+      </section>
+      <aside className="side">
         <div className="emojis" data-testid="reactions">
           {EMOJIS.map((emoji, index) => (
             <button key={emoji} type="button" data-testid={`react-${index}`} data-emoji={emoji} onClick={() => props.onReaction(emoji)}>
@@ -346,13 +327,32 @@ export function GameScreen(props: Props) {
             </button>
           ) : null}
         </div>
-        {props.needsTap ? (
-          <button type="button" className="primary" data-testid="tap-audio" onClick={props.onTapAudio}>
-            {tr('game.tapHear')}
-          </button>
-        ) : null}
-      </section>
-      <aside className="side">
+        <Suspense fallback={null}>
+          <ClipsPanel
+            gameId={game.id}
+            yourClips={game.yourClips}
+            opponentClips={game.opponentClips}
+            entitled={entitled}
+            freeLeft={freeLeft}
+            fen={reviewView?.fen ?? props.fen}
+            lastMove={reviewView?.lastMove ?? props.lastMove}
+            theme={props.theme}
+            whiteName={game.whiteName}
+            blackName={game.blackName}
+            pieceSet={props.pieceSet}
+            clipMark={props.clipMark}
+            supporter={props.plusSupporter === true}
+            whiteRank={game.whiteRank || (youWhite && props.founder ? 'SHGM' : '')}
+            blackRank={game.blackRank || (!youWhite && props.founder ? 'SHGM' : '')}
+            localStream={props.localStream}
+            remoteStream={props.remoteStream}
+            onClips={props.onClips}
+            onFeature={props.onFeature}
+            onFreeClip={props.onFreeClip}
+            onClipSaved={props.onClipSaved}
+            onPlus={props.onPlus}
+          />
+        </Suspense>
         {game.roomCode ? (
           <div className="voice-card" data-testid="room-card">
             <p className="kicker">{tr('game.room', { code: game.roomCode })}</p>

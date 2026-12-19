@@ -372,5 +372,20 @@
   "plus.styleDefault": "Default",
   "plus.nudgeWin": "Nice win! Stand out next game with YapChess+",
   "plus.nudgeClip": "Clip saved! Stand out with YapChess+",
-  "plus.afterTrial": "After the trial"
+  "plus.afterTrial": "After the trial",
+  "lobby.hero": "Play chess with a random person. Talk shit. Make friends.",
+  "lobby.voiceNote": "Social chess with live voice chat. Mics are optional.",
+  "lobby.playNow": "Play Now",
+  "lobby.bullet": "Bullet",
+  "lobby.blitz": "Blitz",
+  "lobby.rapid": "Rapid",
+  "lobby.agree": "By playing you confirm you’re 18+ and agree to keep it kind.",
+  "recent.title": "Recently played",
+  "recent.win": "Won",
+  "recent.loss": "Lost",
+  "recent.draw": "Draw",
+  "recent.rematch": "Rematch",
+  "recent.add": "Add friend",
+  "recent.h2h": "{w}W · {l}L · {d}D",
+  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws."
 }

@@ -540,7 +540,11 @@ function cookieValue(header: string | undefined, name: string): string {
 }
 
 function clientIp(address: string, forwarded: string | string[] | undefined): string {
-  if (typeof forwarded === 'string' && forwarded.length > 0) return forwarded.split(',')[0]?.trim() || address;
+  // Trust only the hop appended by our own proxy (rightmost); earlier entries are client-supplied.
+  if (typeof forwarded === 'string' && forwarded.length > 0) {
+    const hops = forwarded.split(',').map((hop) => hop.trim()).filter(Boolean);
+    return hops[hops.length - 1] || address;
+  }
   if (Array.isArray(forwarded) && forwarded[0]) return forwarded[0];
   return address;
 }

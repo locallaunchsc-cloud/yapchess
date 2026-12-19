@@ -1015,3 +1015,166 @@ button:focus-visible, input:focus-visible, a:focus-visible {
 .spectate-moves { font-size: 0.9rem; opacity: 0.85; line-height: 1.5; word-break: break-word; }
 .spectate-over { text-align: center; font-weight: 700; }
 .spectator-count { font-size: 0.85rem; opacity: 0.85; }
+
+
+/* Lobby redesign: flat, deliberate, YapChess dark palette. No glow blobs or glass cards. */
+body {
+  background: var(--bg);
+}
+.lobby .hero,
+.lobby .card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.lobby .card {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+}
+.wordmark {
+  font-family: Syne, Outfit, sans-serif;
+  font-weight: 800;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.wordmark span { color: var(--lime); }
+.hero-title {
+  font-size: clamp(38px, 6.4vw, 68px);
+  line-height: 0.98;
+  letter-spacing: -0.045em;
+  max-width: 13ch;
+  text-wrap: balance;
+}
+.voice-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--lime);
+  flex: none;
+}
+.lobby .stats strong { font-size: 26px; }
+.lobby .preview { max-width: 240px; }
+.lobby .choice,
+.lobby .field input,
+.lobby .primary,
+.lobby .ghost,
+.recent button {
+  border-radius: 8px;
+}
+.lobby .play-now {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  padding: 18px;
+}
+.ack-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.ack-row input { width: 18px; height: 18px; accent-color: var(--lime); flex: none; }
+.recent {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.recent h2 {
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.recent ul { list-style: none; margin: 0; padding: 0; }
+.recent li {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.recent-result { font-weight: 700; font-size: 13px; }
+.recent-result.win { color: var(--lime); }
+.recent-result.loss { color: var(--pink); }
+.recent-result.draw { color: var(--muted); }
+.recent-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-meta { grid-column: 2; color: var(--muted); font-size: 13px; }
+.recent li button { grid-column: 3; grid-row: 1 / span 2; }
+.meet-note {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 520px);
+  padding: 10px 12px;
+  background: #1a1522;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--lime);
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+@media (min-width: 960px) {
+  .lobby {
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 40px 64px;
+    align-items: start;
+    padding-top: 24px;
+    min-height: 0;
+  }
+  .lobby .card {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+    padding: 0 0 0 40px;
+  }
+  .lobby .hero { padding-top: 8px; }
+  .lobby .preview { max-width: 300px; }
+
+  /* Desktop game: board fills the viewport height; reactions, actions and clips sit in the side panel. */
+  .app:has(.table) { padding: 8px 16px; }
+  .table {
+    max-width: none;
+    grid-template-columns: auto minmax(0, auto) minmax(300px, 360px);
+    column-gap: 20px;
+    justify-content: center;
+  }
+  .board-column { display: contents; }
+  .board-column > * { grid-column: 2; width: min(calc(100vw - 480px), calc(100dvh - 190px)); }
+  .board-column > .home-bar { grid-column: 1; grid-row: 1; width: auto; align-self: start; }
+  .table > .side { grid-column: 3; grid-row: 1 / span 12; }
+  .side > .emojis, .side > .actions { justify-content: flex-start; }
+}
+
+/* Mobile/tablet: reactions, actions and clips now live in the side panel; keep their original order under your player strip. */
+@media (max-width: 959px) {
+  .table, .board-column, .table > .side { display: contents; }
+  .table > *, .board-column > *, .table > .side > * { order: 20; width: 100%; }
+  .board-column > .home-bar { order: 1; }
+  .board-column > .player:first-of-type, .board-column > [data-testid='player-opp'] { order: 2; }
+  .board-column > .board-wrap { order: 6; }
+  .board-column > .turn-label { order: 8; }
+  .board-column > [data-testid='player-you'] { order: 9; }
+  .side > .emojis { order: 10; }
+  .side > .actions { order: 11; }
+  .board-column > [data-testid='tap-audio'] { order: 12; }
+  .side > .clip-dock { order: 7; }
+}

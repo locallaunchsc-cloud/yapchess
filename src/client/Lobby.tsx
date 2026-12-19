@@ -14,6 +14,8 @@ import { useI18n, useT } from './i18n';
 import { MicBannerSlot } from './MicBanner';
 import { MiniBoard } from './MiniBoard';
 import { Settings } from './settings';
+import { headToHead, type RecentGame } from './history';
+import type { FriendRow } from './Friends';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -46,6 +48,12 @@ type Props = {
   onFriends: () => void;
   liveGames?: LiveGame[];
   onWatch?: (id: string) => void;
+  needsAck?: boolean;
+  onAck?: () => void;
+  recent?: RecentGame[];
+  friends?: FriendRow[];
+  onChallenge?: (playerId: string) => void;
+  onAddFriend?: (playerId: string) => void;
 };
 
 export function Lobby(props: Props) {
@@ -61,11 +69,16 @@ export function Lobby(props: Props) {
   return (
     <main className="lobby" data-testid="lobby">
       <section className="hero">
-        <p className="kicker">{tr('lobby.kicker')}</p>
-        <h1>
+        <p className="wordmark">
           Yap<span>Chess</span>
+        </p>
+        <h1 className="hero-title" data-testid="hero-title">
+          {tr('lobby.hero')}
         </h1>
-        <p className="lede">{tr('lobby.lede')}</p>
+        <p className="voice-note" data-testid="voice-note">
+          <span className="live-dot" aria-hidden="true" />
+          {tr('lobby.voiceNote')}
+        </p>
         <p className="lifetime" data-testid="lifetime">
           {tr('totals.line', {
             players: counts.format(props.totals.totalPlayers),
@@ -128,7 +141,9 @@ export function Lobby(props: Props) {
           {tr('lobby.streak')} <strong>{props.streak}</strong>
         </p>
         <div className="choices" role="group" aria-label={tr('lobby.time')}>
-          {TIME_CONTROLS.map((entry) => (
+          {TIME_CONTROLS.map((entry) => {
+            const speed = entry.id === '1' ? 'lobby.bullet' : entry.id === '10' ? 'lobby.rapid' : 'lobby.blitz';
+            return (
             <button
               key={entry.id}
               type="button"
@@ -137,10 +152,11 @@ export function Lobby(props: Props) {
               aria-pressed={props.timeControl === entry.id}
               onClick={() => props.onTime(entry.id)}
             >
-              <strong>{entry.label}</strong>
+              <strong>{tr(speed)}</strong>
               <span>{entry.blurb}</span>
             </button>
-          ))}
+            );
+          })}
         </div>
         <p className="hint">{tr('lobby.timeHint')}</p>
         <div className="skill" data-testid="skill-panel">
@@ -221,8 +237,20 @@ export function Lobby(props: Props) {
           </button>
         </div>
         <MicBannerSlot />
-        <button type="button" className="primary xl" data-testid="find-match" onClick={props.onFind}>
-          {tr('lobby.find')}
+        {props.needsAck ? (
+          <label className="check ack-row" data-testid="age-gate">
+            <input data-testid="age-checkbox" type="checkbox" checked={false} onChange={() => props.onAck?.()} />
+            <span>{tr('lobby.agree')}</span>
+          </label>
+        ) : null}
+        <button
+          type="button"
+          className="primary xl play-now"
+          data-testid="find-match"
+          disabled={props.needsAck}
+          onClick={props.onFind}
+        >
+          {tr('lobby.playNow')}
         </button>
         <button type="button" className="ghost xl" data-testid="invite-friend" onClick={props.onInvite}>
           {tr('lobby.invite')}
@@ -258,8 +286,67 @@ export function Lobby(props: Props) {
           </a>
         </div>
       </section>
+      <RecentPlayed
+        recent={props.recent ?? []}
+        friends={props.friends ?? []}
+        onChallenge={props.onChallenge}
+        onAddFriend={props.onAddFriend}
+      />
       {props.onWatch ? <LiveGames games={props.liveGames ?? []} onWatch={props.onWatch} /> : null}
     </main>
+  );
+}
+
+function RecentPlayed({
+  recent,
+  friends,
+  onChallenge,
+  onAddFriend,
+}: {
+  recent: RecentGame[];
+  friends: FriendRow[];
+  onChallenge?: (playerId: string) => void;
+  onAddFriend?: (playerId: string) => void;
+}) {
+  const tr = useT();
+  const { locale } = useI18n();
+  if (recent.length === 0) return null;
+  const when = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return (
+    <section className="recent" data-testid="recent-played" aria-label={tr('recent.title')}>
+      <h2>{tr('recent.title')}</h2>
+      <ul>
+        {recent.slice(0, 10).map((row) => {
+          const h2h = headToHead(recent, row.key);
+          const friend = row.opponentId ? friends.find((f) => f.playerId === row.opponentId) : undefined;
+          return (
+            <li key={row.gameId} data-testid="recent-row">
+              <span className={`recent-result ${row.result}`}>{tr(`recent.${row.result}` as 'recent.win')}</span>
+              <span className="recent-name">{row.name}</span>
+              <span className="recent-meta">
+                {row.timeControl}+0 · {when.format(row.at)}
+                {h2h.played > 1 ? ` · ${tr('recent.h2h', { w: h2h.wins, l: h2h.losses, d: h2h.draws })}` : ''}
+              </span>
+              {friend && onChallenge ? (
+                <button
+                  type="button"
+                  className="texty"
+                  data-testid="recent-rematch"
+                  disabled={friend.online === false || friend.busy === true}
+                  onClick={() => onChallenge(friend.playerId)}
+                >
+                  {tr('recent.rematch')}
+                </button>
+              ) : row.opponentId && onAddFriend && !friend ? (
+                <button type="button" className="texty" data-testid="recent-add" onClick={() => onAddFriend(row.opponentId)}>
+                  {tr('recent.add')}
+                </button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
