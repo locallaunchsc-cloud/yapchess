@@ -307,6 +307,12 @@ function mountClient(app: express.Express, config: AppConfig, log: Logger) {
       next();
       return;
     }
+    // Only the homepage is an app page. Random paths were answered with the full page,
+    // which made a flood of junk URLs expensive. Unknown paths now get a tiny 404.
+    if (req.path !== '/' && req.path !== '/index.html') {
+      res.status(404).type('text').send('Not found');
+      return;
+    }
     const query = typeof req.query.lang === 'string' ? req.query.lang : null;
     const locale = localeFromHints({
       query,
