@@ -1256,10 +1256,10 @@ export class Lobby {
     this.log.info('matched', { gameId: game.id, timeControl: tc, mode, white: white.id, black: black.id });
     this.relays.set(game.id, {
       username: null,
-      ice: this.turn.mode === 'metered' ? publicIceServers(this.config) : staticIceServers(this.config),
+      ice: this.turn.mode === 'cloudflare' || this.turn.mode === 'metered' ? publicIceServers(this.config) : staticIceServers(this.config),
       closed: false,
     });
-    if (this.turn.mode === 'metered') {
+    if (this.turn.mode === 'cloudflare' || this.turn.mode === 'metered') {
       void this.openRelay(game, freshVoice);
       return;
     }
@@ -1272,8 +1272,8 @@ export class Lobby {
     try {
       const issued = await this.turn.issue(game.id);
       if (issued.ok) {
-        username = issued.username;
-        ice = meteredIceServers(this.config, issued.username, issued.password);
+        username = issued.username || null;
+        ice = issued.iceServers ? [...publicIceServers(this.config), ...issued.iceServers] : meteredIceServers(this.config, issued.username, issued.password);
       } else {
         this.log.warn('turn_fallback', { gameId: game.id, reason: issued.reason, status: issued.status });
       }

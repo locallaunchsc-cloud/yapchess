@@ -9,6 +9,10 @@ services:
         value: production
       - key: PUBLIC_URL
         sync: false
+      - key: TURN_KEY_ID
+        sync: false
+      - key: TURN_KEY_API_TOKEN
+        sync: false
       - key: METERED_DOMAIN
         sync: false
       - key: METERED_SECRET_KEY

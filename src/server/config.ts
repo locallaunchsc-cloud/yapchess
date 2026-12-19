@@ -18,6 +18,8 @@ export type AppConfig = {
   turnCredential: string;
   meteredDomain: string;
   meteredSecretKey: string;
+  cloudflareTurnKeyId: string;
+  cloudflareTurnApiToken: string;
   publicUrl: string;
   testHooks: boolean;
   statsToken: string;
@@ -55,7 +57,7 @@ function list(name: string, fallback: string[]): string[] {
 
 const LEVELS: LogLevel[] = ['debug', 'info', 'warn', 'error'];
 
-export type TurnMode = 'metered' | 'static' | 'none';
+export type TurnMode = 'cloudflare' | 'metered' | 'static' | 'none';
 
 /** Host only, so a pasted URL cannot smuggle a path, query, or userinfo. */
 export function normalizeMeteredDomain(raw: string): string {
@@ -89,6 +91,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     turnCredential: process.env.TURN_CREDENTIAL || '',
     meteredDomain: normalizeMeteredDomain(process.env.METERED_DOMAIN || ''),
     meteredSecretKey: (process.env.METERED_SECRET_KEY || '').trim(),
+    cloudflareTurnKeyId: (process.env.TURN_KEY_ID || process.env.CLOUDFLARE_TURN_KEY_ID || '').trim(),
+    cloudflareTurnApiToken: (process.env.TURN_KEY_API_TOKEN || process.env.CLOUDFLARE_TURN_API_TOKEN || '').trim(),
     publicUrl: (process.env.PUBLIC_URL || '').replace(/\/$/, ''),
     testHooks: process.env.ENABLE_TEST_HOOKS === '1' || process.env.ENABLE_TEST_HOOKS === 'true',
     statsToken: (process.env.STATS_TOKEN || '').trim(),
@@ -107,6 +111,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const config = { ...base, ...overrides };
   config.meteredDomain = normalizeMeteredDomain(config.meteredDomain);
   config.meteredSecretKey = config.meteredSecretKey.trim();
+  config.cloudflareTurnKeyId = config.cloudflareTurnKeyId.trim();
+  config.cloudflareTurnApiToken = config.cloudflareTurnApiToken.trim();
   return config;
 }
 
@@ -134,6 +140,7 @@ export function iceServersFrom(config: AppConfig): IceServer[] {
 }
 
 export function turnMode(config: AppConfig): TurnMode {
+  if (config.cloudflareTurnKeyId && config.cloudflareTurnApiToken) return 'cloudflare';
   if (config.meteredDomain && config.meteredSecretKey) return 'metered';
   if (config.turnUrls.length > 0 && config.turnUsername && config.turnCredential) return 'static';
   return 'none';

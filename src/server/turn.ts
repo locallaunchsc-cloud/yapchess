@@ -15,7 +15,7 @@ export const TURN_EXPIRY_SECONDS = 3 * 60 * 60;
 export const TURN_REQUEST_TIMEOUT_MS = 3_000;
 
 export type TurnIssue =
-  | { ok: true; username: string; password: string }
+  | { ok: true; username: string; password: string; iceServers?: IceServer[] }
   | { ok: false; reason: 'unconfigured' | 'timeout' | 'http' | 'bad_response' | 'network'; status?: number };
 
 export type TurnClient = {
@@ -34,9 +34,25 @@ export function meteredIceServers(config: AppConfig, username: string, password:
 }
 
 export function createTurnClient(config: AppConfig, fetchImpl: TurnFetch = fetch): TurnClient {
+  const mode = turnMode(config);
   return {
-    mode: turnMode(config),
-    issue(label: string) {
+    mode,
+    async issue(label: string) {
+      if (mode === 'cloudflare') {
+        const issued = await createCloudflareIceServers({
+          keyId: config.cloudflareTurnKeyId,
+          apiToken: config.cloudflareTurnApiToken,
+          fetchImpl,
+        });
+        if (issued.ok || !config.meteredDomain || !config.meteredSecretKey) return issued;
+        const fallback = await createMeteredCredential({
+          domain: config.meteredDomain,
+          secretKey: config.meteredSecretKey,
+          label,
+          fetchImpl,
+        });
+        return fallback.ok ? fallback : issued;
+      }
       return createMeteredCredential({
         domain: config.meteredDomain,
         secretKey: config.meteredSecretKey,
@@ -45,6 +61,7 @@ export function createTurnClient(config: AppConfig, fetchImpl: TurnFetch = fetch
       });
     },
     revoke(username: string) {
+      if (mode === 'static' || mode === 'none') return;
       void deleteMeteredCredential({
         domain: config.meteredDomain,
         secretKey: config.meteredSecretKey,
@@ -53,6 +70,64 @@ export function createTurnClient(config: AppConfig, fetchImpl: TurnFetch = fetch
       });
     },
   };
+}
+
+export async function createCloudflareIceServers(opts: {
+  keyId: string;
+  apiToken: string;
+  fetchImpl?: TurnFetch;
+  timeoutMs?: number;
+}): Promise<TurnIssue> {
+  const keyId = opts.keyId.trim();
+  const apiToken = opts.apiToken.trim();
+  if (!keyId || !apiToken) return { ok: false, reason: 'unconfigured' };
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  try {
+    const response = await fetchImpl(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiToken}`,
+          'content-type': 'application/json',
+          accept: 'application/json',
+        },
+        body: JSON.stringify({ ttl: TURN_EXPIRY_SECONDS }),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? TURN_REQUEST_TIMEOUT_MS),
+      },
+    );
+    if (!response.ok) return { ok: false, reason: 'http', status: response.status };
+    const body = (await response.json().catch(() => null)) as { iceServers?: unknown } | null;
+    const iceServers = sanitizeIceServers(body?.iceServers);
+    if (!iceServers.some((server) => JSON.stringify(server.urls).includes('turn'))) {
+      return { ok: false, reason: 'bad_response' };
+    }
+    return { ok: true, username: '', password: '', iceServers };
+  } catch (error) {
+    const name = error instanceof Error ? error.name : '';
+    if (name === 'TimeoutError' || name === 'AbortError') return { ok: false, reason: 'timeout' };
+    return { ok: false, reason: 'network' };
+  }
+}
+
+function sanitizeIceServers(raw: unknown): IceServer[] {
+  if (!Array.isArray(raw)) return [];
+  const servers: IceServer[] = [];
+  for (const entry of raw.slice(0, 20)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as { urls?: unknown; username?: unknown; credential?: unknown };
+    const urls = (Array.isArray(record.urls) ? record.urls : [record.urls])
+      .filter((url): url is string => typeof url === 'string')
+      .map((url) => url.trim())
+      .filter((url) => /^(stun|turn|turns):[^\s]+$/.test(url))
+      .slice(0, 20);
+    if (urls.length === 0) continue;
+    const server: IceServer = { urls: urls.length === 1 ? urls[0]! : urls };
+    if (typeof record.username === 'string' && record.username) server.username = record.username;
+    if (typeof record.credential === 'string' && record.credential) server.credential = record.credential;
+    servers.push(server);
+  }
+  return servers;
 }
 
 export async function createMeteredCredential(opts: {

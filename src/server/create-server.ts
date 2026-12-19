@@ -241,7 +241,7 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
   if (mode === 'none') {
     log.info('stun_only', {
       stun: config.stunUrls,
-      hint: 'Set METERED_DOMAIN and METERED_SECRET_KEY, or TURN_URLS with TURN_USERNAME and TURN_CREDENTIAL, for mobile networks.',
+      hint: 'Set TURN_KEY_ID and TURN_KEY_API_TOKEN, or METERED_DOMAIN and METERED_SECRET_KEY, or TURN_URLS with TURN_USERNAME and TURN_CREDENTIAL, for mobile networks.',
     });
   } else {
     log.info('turn_enabled', { turnMode: mode });

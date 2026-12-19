@@ -68,6 +68,8 @@ export function createTestLobby(
     host: '127.0.0.1',
     meteredDomain: '',
     meteredSecretKey: '',
+    cloudflareTurnKeyId: '',
+    cloudflareTurnApiToken: '',
     turnUrls: [],
     turnUsername: '',
     turnCredential: '',

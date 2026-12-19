@@ -62,16 +62,14 @@ WebKit needs the system libraries from `install-deps`, including GStreamer. With
 
 Voice is peer-to-peer. The server only forwards signaling. Google STUN is on by default, which is enough for many laptops. Phones on carrier NAT usually need TURN.
 
-Preferred: a Metered credential minted when two players are matched and deleted when that game ends (resign, checkmate, timeout, disconnect, next stranger, or abort). It also expires after three hours if the delete call does not get through. Both browsers get that username and password in the match payload, with Google STUN and Metered's global TURN addresses. `/config.json` stays STUN-only.
+Preferred: Cloudflare Realtime TURN. When two players are matched, the server mints short-lived iceServers (three-hour TTL) and sends them in the match payload with Google STUN. `/config.json` stays STUN-only. The API token never leaves the server.
 
 ```bash
-METERED_DOMAIN=yourapp.metered.live
-METERED_SECRET_KEY=
+TURN_KEY_ID=
+TURN_KEY_API_TOKEN=
 ```
 
-Do not commit the secret. A new Metered credential can take up to a couple of minutes to propagate, so a relay candidate may not appear for the first minute or two of a game. The game still starts immediately.
-
-If `METERED_DOMAIN` or `METERED_SECRET_KEY` is unset, or Metered does not answer within about three seconds, the match uses the static TURN account below when those three are set. That fallback is only inside the match payload. Matching still happens if both are missing.
+Do not commit the token. If Cloudflare is unset or does not answer within about three seconds, the match falls back to Metered when `METERED_DOMAIN` and `METERED_SECRET_KEY` are set, then to the static TURN account below. Matching still happens if all are missing.
 
 ```bash
 TURN_URLS=turn:your-turn-host:3478?transport=udp,turn:your-turn-host:3478?transport=tcp

@@ -6,6 +6,7 @@ import type { IceServer, SessionInfo } from '../src/shared/types';
 import {
   METERED_TURN_URLS,
   TURN_EXPIRY_SECONDS,
+  createCloudflareIceServers,
   createMeteredCredential,
   deleteMeteredCredential,
   meteredIceServers,
@@ -149,6 +150,42 @@ describe('metered turn client', () => {
     );
   });
 });
+
+describe('cloudflare turn client', () => {
+  it('mints iceServers with bearer auth and keeps the token out of the result', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      return new Response(
+        JSON.stringify({
+          iceServers: [
+            { urls: ['stun:stun.cloudflare.com:3478'] },
+            {
+              urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turns:turn.cloudflare.com:5349?transport=tcp'],
+              username: 'cf-user',
+              credential: 'cf-pass',
+            },
+            { urls: ['https://evil.example'] },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+    const result = await createCloudflareIceServers({ keyId: 'key-1', apiToken: 'cf-secret-token', fetchImpl });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.iceServers).toHaveLength(2);
+      expect(JSON.stringify(result)).not.toContain('cf-secret-token');
+    }
+    expect(calls[0]?.url).toBe('https://rtc.live.cloudflare.com/v1/turn/keys/key-1/credentials/generate-ice-servers');
+    expect((calls[0]?.init.headers as Record<string, string>).authorization).toBe('Bearer cf-secret-token');
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ ttl: TURN_EXPIRY_SECONDS });
+    expect(
+      turnMode(loadConfig({ cloudflareTurnKeyId: 'key-1', cloudflareTurnApiToken: 'cf-secret-token', meteredDomain: 'yap.metered.live', meteredSecretKey: secret })),
+    ).toBe('cloudflare');
+  });
+});
+
 
 describe('turn http surface', () => {
   const running: RunningServer[] = [];
