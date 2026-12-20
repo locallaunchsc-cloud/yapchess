@@ -87,6 +87,23 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
     next();
   });
 
+  // Flood guard: per-IP HTTP limits. Socket.io has its own per-IP connection cap,
+  // /health is Render's probe, and the Stripe webhook is signature-verified.
+  const httpPerIp = new RateLimiter(240, 60 * 1000);
+  const postPerIp = new RateLimiter(60, 60 * 1000);
+  app.use((req, res, next) => {
+    if (req.path === '/health' || req.path === '/stripe/webhook' || req.path.startsWith('/socket.io')) {
+      next();
+      return;
+    }
+    const ip = req.ip || 'unknown';
+    if (!httpPerIp.allow(ip) || (req.method === 'POST' && !postPerIp.allow(ip))) {
+      res.status(429).type('text').send('Too many requests');
+      return;
+    }
+    next();
+  });
+
   app.get('/health', (_req, res) => {
     res.json({
       ok: true,
