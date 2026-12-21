@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { CLIP_MARK_MAX, cleanClipMark } from './storage';
 import { copyText } from './share';
 import { hasMessageKey, type MessageKey } from '../shared/i18n';
@@ -67,10 +67,28 @@ export function PlusOffer(props: Props) {
   }
 
   const style = props.style ?? { color: '' as PlusNameColor, frame: '' as PlusFrame };
+  const { onClose } = props;
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   return (
     <div className="plus-prompt" data-testid="plus-prompt" role="dialog" aria-modal="true" aria-labelledby="plus-title">
       <div className="plus-card">
+        <button
+          type="button"
+          className="plus-x"
+          data-testid="plus-x"
+          aria-label={tr('clip.close')}
+          onClick={props.onClose}
+        >
+          <span aria-hidden="true">&times;</span>
+        </button>
         <p className="kicker">{tr('plus.kicker')}</p>
         <h2 id="plus-title">{props.status.entitled ? tr('plus.on') : heading}</h2>
         {props.status.entitled ? (

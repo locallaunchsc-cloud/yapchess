@@ -52,3 +52,28 @@
 .swatch-btn.frame-pick-gold { box-shadow: inset 0 0 0 3px #f2c230; }
 .swatch-btn.frame-pick-neon { box-shadow: inset 0 0 0 3px #d6ff4a; }
 .swatch-btn.frame-pick-royal { box-shadow: inset 0 0 0 3px #9b6bff; }
+
+/* Obvious X close in the top corner of the Plus / trial dialog */
+.plus-prompt { overflow-y: auto; align-items: safe center; z-index: 85; } /* above the language button (80) so it can't cover the X */
+.plus-card { position: relative; }
+.plus-card > .kicker, .plus-card > #plus-title { padding-inline-end: 40px; }
+.plus-x {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 8px;
+  z-index: 1;
+  width: 40px !important;
+  height: 40px;
+  min-width: 40px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--line, #3a2d48);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink, #fff);
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+}
+.plus-x:hover, .plus-x:focus-visible { background: rgba(255, 255, 255, 0.18); }
