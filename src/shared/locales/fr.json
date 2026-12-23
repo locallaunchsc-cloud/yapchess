@@ -61,7 +61,13 @@
   "lobby.getPlus": "Je veux YapChess+",
   "lobby.plus": "YapChess+",
   "settings.label": "Réglages",
+  "settings.layout": "Disposition",
   "settings.board": "Échiquier",
+  "layout.classic": "Classique",
+  "layout.table": "Face à face",
+  "layout.midnight": "Verre de minuit",
+  "layout.park": "Banc du parc",
+  "layout.broadcast": "Diffusion",
   "settings.theme": "Thème de l’échiquier",
   "settings.pieces": "Pièces",
   "settings.pieceSet": "Jeu de pièces",
@@ -387,5 +393,7 @@
   "recent.rematch": "Rematch",
   "recent.add": "Add friend",
   "recent.h2h": "{w}W · {l}L · {d}D",
-  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws."
+  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws.",
+  "layout.live": "Voix en direct",
+  "layout.across": "En face de toi"
 }

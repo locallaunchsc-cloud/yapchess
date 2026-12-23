@@ -61,7 +61,13 @@
   "lobby.getPlus": "Mau YapChess+",
   "lobby.plus": "YapChess+",
   "settings.label": "Pengaturan",
+  "settings.layout": "Tata letak",
   "settings.board": "Papan",
+  "layout.classic": "Klasik",
+  "layout.table": "Berhadapan",
+  "layout.midnight": "Kaca tengah malam",
+  "layout.park": "Bangku taman",
+  "layout.broadcast": "Siaran",
   "settings.theme": "Tema papan",
   "settings.pieces": "Buah",
   "settings.pieceSet": "Set buah",
@@ -387,5 +393,7 @@
   "recent.rematch": "Rematch",
   "recent.add": "Add friend",
   "recent.h2h": "{w}W · {l}L · {d}D",
-  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws."
+  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws.",
+  "layout.live": "Suara langsung",
+  "layout.across": "Di seberangmu"
 }

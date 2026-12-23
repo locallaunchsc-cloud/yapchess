@@ -62,7 +62,13 @@
   "lobby.getPlus": "خذ YapChess+",
   "lobby.plus": "YapChess+",
   "settings.label": "الإعدادات",
+  "settings.layout": "التخطيط",
   "settings.board": "الرقعة",
+  "layout.classic": "كلاسيكي",
+  "layout.table": "وجهًا لوجه",
+  "layout.midnight": "زجاج منتصف الليل",
+  "layout.park": "مقعد الحديقة",
+  "layout.broadcast": "البث",
   "settings.theme": "لون الرقعة",
   "settings.pieces": "القطع",
   "settings.pieceSet": "شكل القطع",
@@ -387,5 +393,7 @@
   "recent.rematch": "Rematch",
   "recent.add": "Add friend",
   "recent.h2h": "{w}W · {l}L · {d}D",
-  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws."
+  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws.",
+  "layout.live": "صوت مباشر",
+  "layout.across": "في مواجهتك"
 }

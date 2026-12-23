@@ -61,7 +61,13 @@
   "lobby.getPlus": "Get YapChess+",
   "lobby.plus": "YapChess+",
   "settings.label": "Settings",
+  "settings.layout": "Layout",
   "settings.board": "Board",
+  "layout.classic": "Classic",
+  "layout.table": "Across the Table",
+  "layout.midnight": "Midnight Glass",
+  "layout.park": "Park Bench",
+  "layout.broadcast": "Broadcast",
   "settings.theme": "Board theme",
   "settings.pieces": "Pieces",
   "settings.pieceSet": "Piece set",
@@ -387,5 +393,7 @@
   "recent.rematch": "Rematch",
   "recent.add": "Add friend",
   "recent.h2h": "{w}W · {l}L · {d}D",
-  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws."
+  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws.",
+  "layout.live": "Live voice",
+  "layout.across": "Across from you"
 }

@@ -61,7 +61,13 @@
   "lobby.getPlus": "Chcę YapChess+",
   "lobby.plus": "YapChess+",
   "settings.label": "Ustawienia",
+  "settings.layout": "Układ",
   "settings.board": "Szachownica",
+  "layout.classic": "Klasyka",
+  "layout.table": "Naprzeciw siebie",
+  "layout.midnight": "Nocne szkło",
+  "layout.park": "Ławka w parku",
+  "layout.broadcast": "Transmisja",
   "settings.theme": "Motyw szachownicy",
   "settings.pieces": "Bierki",
   "settings.pieceSet": "Zestaw bierek",
@@ -387,5 +393,7 @@
   "recent.rematch": "Rematch",
   "recent.add": "Add friend",
   "recent.h2h": "{w}W · {l}L · {d}D",
-  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws."
+  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws.",
+  "layout.live": "Głos na żywo",
+  "layout.across": "Naprzeciw ciebie"
 }

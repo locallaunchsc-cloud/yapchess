@@ -3,6 +3,7 @@ import type { MessageKey } from '../shared/i18n';
 import { BOARD_THEMES, type BoardThemeId } from './board-theme';
 import { useT } from './i18n';
 import { PIECE_SETS, type PieceSetId } from './pieces';
+import { LAYOUTS, loadLayout, saveLayout, type LayoutId } from './layout';
 
 type Props = {
   theme: BoardThemeId;
@@ -18,6 +19,7 @@ type Props = {
 export function Settings({ theme, pieceSet, soundOn, onTheme, onPieceSet, onSound, entitled, onLocked }: Props) {
   const tr = useT();
   const [open, setOpen] = useState(false);
+  const [layout, setLayout] = useState<LayoutId>(() => loadLayout());
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -51,6 +53,27 @@ export function Settings({ theme, pieceSet, soundOn, onTheme, onPieceSet, onSoun
       </button>
       {open ? (
         <div className="settings" id="board-settings" data-testid="settings-panel" role="dialog" aria-label={tr('settings.label')}>
+          <p className="settings-label">{tr('settings.layout')}</p>
+          <div className="layout-grid" role="group" aria-label={tr('settings.layout')}>
+            {LAYOUTS.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className={layout === entry.id ? 'theme layout-choice on' : 'theme layout-choice'}
+                data-testid={`layout-${entry.id}`}
+                aria-pressed={layout === entry.id}
+                onClick={() => {
+                  saveLayout(entry.id);
+                  setLayout(entry.id);
+                }}
+              >
+                <span className="layout-swatch" aria-hidden="true" style={{ background: entry.swatch[0] }}>
+                  <i style={{ background: entry.swatch[1] }} />
+                </span>
+                {tr(`layout.${entry.id}` as MessageKey)}
+              </button>
+            ))}
+          </div>
           <p className="settings-label">{tr('settings.board')}</p>
           <div className="theme-grid" role="group" aria-label={tr('settings.theme')}>
             {BOARD_THEMES.map((entry) => (

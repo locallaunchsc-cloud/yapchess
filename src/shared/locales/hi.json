@@ -61,7 +61,13 @@
   "lobby.getPlus": "YapChess+ चाहिए",
   "lobby.plus": "YapChess+",
   "settings.label": "सेटिंग्स",
+  "settings.layout": "लेआउट",
   "settings.board": "बोर्ड",
+  "layout.classic": "क्लासिक",
+  "layout.table": "आमने-सामने",
+  "layout.midnight": "मिडनाइट ग्लास",
+  "layout.park": "पार्क बेंच",
+  "layout.broadcast": "प्रसारण",
   "settings.theme": "बोर्ड का रंग",
   "settings.pieces": "मोहरे",
   "settings.pieceSet": "मोहरों का सेट",
@@ -387,5 +393,7 @@
   "recent.rematch": "Rematch",
   "recent.add": "Add friend",
   "recent.h2h": "{w}W · {l}L · {d}D",
-  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws."
+  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws.",
+  "layout.live": "लाइव आवाज़",
+  "layout.across": "आपके सामने"
 }

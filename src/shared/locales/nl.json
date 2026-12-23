@@ -61,7 +61,13 @@
   "lobby.getPlus": "Ik wil YapChess+",
   "lobby.plus": "YapChess+",
   "settings.label": "Instellingen",
+  "settings.layout": "Indeling",
   "settings.board": "Bord",
+  "layout.classic": "Klassiek",
+  "layout.table": "Tegenover elkaar",
+  "layout.midnight": "Middernachtglas",
+  "layout.park": "Parkbankje",
+  "layout.broadcast": "Uitzending",
   "settings.theme": "Bordthema",
   "settings.pieces": "Stukken",
   "settings.pieceSet": "Stukkenset",
@@ -387,5 +393,7 @@
   "recent.rematch": "Rematch",
   "recent.add": "Add friend",
   "recent.h2h": "{w}W · {l}L · {d}D",
-  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws."
+  "meet.again": "You’ve played this opponent {n} time(s) before. Head-to-head: {w} wins, {l} losses, {d} draws.",
+  "layout.live": "Live spraak",
+  "layout.across": "Tegenover jou"
 }

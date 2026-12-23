@@ -152,7 +152,7 @@ export function GameScreen(props: Props) {
   const boardFrame = you.style.frame || opp.style.frame;
 
   return (
-    <main className="table" data-testid="game">
+    <main className="table" data-testid="game" data-voice={props.voiceLabel}>
       <audio ref={props.remoteAudioRef} className="remote-audio" data-testid="remote-audio" playsInline />
       <section className="board-column">
         <HomeBar armed={homeArmed} onHome={pressHome} />
@@ -487,6 +487,41 @@ export function GameScreen(props: Props) {
   );
 }
 
+/** First letter of a player's name, for the avatar in the optional layouts. Hidden in Classic. */
+function avatarInitial(name: string): string {
+  const letter = [...name.trim()].find((ch) => /[\p{L}\p{N}]/u.test(ch));
+  return letter ? letter.toLocaleUpperCase() : '';
+}
+
+/**
+ * Voice state line used only by the optional layouts (hidden in Classic).
+ * Shows the real state: talking, muted, or listen only. Adds nothing when idle.
+ */
+function LayoutVoice(props: { speaking: boolean; muted: boolean; listen: boolean; opp: boolean }) {
+  const tr = useT();
+  const state = props.speaking ? 'talking' : props.muted ? 'muted' : props.listen ? 'listen' : 'idle';
+  const label = props.speaking
+    ? tr('game.speaking')
+    : props.muted
+      ? tr('game.muted').replace(/^\s*·\s*/, '')
+      : props.listen
+        ? tr('game.listenOnly').replace(/^\s*·\s*/, '')
+        : '';
+  return (
+    <span className="layout-voice" data-state={state} aria-hidden="true">
+      {props.opp ? <span className="layout-across">{tr('layout.across')}</span> : null}
+      <span className="voice-wave">
+        <i />
+        <i />
+        <i />
+        <i />
+        <i />
+      </span>
+      {label ? <span className="layout-voice-label">{label}</span> : null}
+    </span>
+  );
+}
+
 function youWon(game: GameView): boolean {
   if (!game.result?.winner) return false;
   return (game.result.winner === 'white' && game.yourColor === 'w') || (game.result.winner === 'black' && game.yourColor === 'b');
@@ -530,7 +565,9 @@ function PlayerStrip(props: {
 }) {
   return (
     <div className={props.speaking ? 'player speaking' : 'player'} data-testid={props.testId} data-color={props.color}>
-      <span className={props.color === 'w' ? 'avatar white' : 'avatar black'} aria-hidden="true" />
+      <span className={props.color === 'w' ? 'avatar white' : 'avatar black'} aria-hidden="true">
+        <span className="avatar-initial">{avatarInitial(props.name)}</span>
+      </span>
       <div className="who">
         <strong className={props.nameColor ? 'plus-name name-' + props.nameColor : undefined}>
           <RankBadge rank={props.rank} testId={`rank-${props.testId}`} />
@@ -549,6 +586,7 @@ function PlayerStrip(props: {
       <span data-testid={props.speakingId} data-speaking={props.speaking ? '1' : '0'} className="sr">
         {props.speaking ? t('game.speaking') : t('game.quiet')}
       </span>
+      <LayoutVoice speaking={props.speaking} muted={props.muted} listen={props.voice === 'listen'} opp={props.testId === 'player-opp'} />
       <Clock
         testId={props.clockId}
         ms={props.ms}
