@@ -40,6 +40,7 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
+  app.use(securityHeaders);
 
   const httpServer = createHttp(app);
   const io = new Server(httpServer, {
@@ -289,6 +290,39 @@ export async function startServer(overrides: StartOptions = {}): Promise<Running
     lobby,
     close: () => shutdown(),
   };
+}
+
+/**
+ * Standard browser security headers on every response.
+ * The CSP allows only this site's scripts, plus the two inline scripts (homepage board
+ * theme, creator copy button) by hash, and WebAssembly for the Stockfish review engine.
+ * If either inline script changes, update its hash here or the browser will block it.
+ */
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval' 'sha256-UX0a33vdmwYu20awSgMtNwjC/kdE81rljEBpu709/LA=' 'sha256-6IWXF/w/nR1h89ataCIjFHUITNNCqRane16L2pcEC9E='",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob: mediastream:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  // Plus checkout and the billing portal answer with a redirect to Stripe.
+  "form-action 'self' https://checkout.stripe.com https://billing.stripe.com",
+  "frame-ancestors 'none'",
+].join('; ');
+
+function securityHeaders(_req: express.Request, res: express.Response, next: express.NextFunction) {
+  res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // Browsers ignore HSTS on plain HTTP, so local development is unaffected.
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  next();
 }
 
 function mountClient(app: express.Express, config: AppConfig, log: Logger) {
